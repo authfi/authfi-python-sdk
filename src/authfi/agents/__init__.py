@@ -15,6 +15,7 @@ from authfi.agents.agent import (
     TransactionToken,
 )
 from authfi.agents.keys import ASSERTION_LIFETIME, AgentKey, KeyAlgorithm, Signer, assert_public_jwk
+from authfi.agents.subagent import AsyncSubAgent, SubAgent
 from authfi.agents.task import AsyncTask, Handover, Task
 
 __all__ = [
@@ -25,12 +26,14 @@ __all__ = [
     "Approval",
     "AsyncAgentAuth",
     "AsyncDelegatedToken",
+    "AsyncSubAgent",
     "AsyncTask",
     "CibaRequest",
     "DelegatedToken",
     "Handover",
     "KeyAlgorithm",
     "Signer",
+    "SubAgent",
     "Task",
     "TaskPending",
     "TransactionToken",
