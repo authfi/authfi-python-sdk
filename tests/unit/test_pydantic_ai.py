@@ -439,3 +439,41 @@ def _tool_call_in(messages: list[ModelMessage], tool_call_id: str) -> ToolCallPa
             if isinstance(part, ToolCallPart) and part.tool_call_id == tool_call_id:
                 return part
     raise AssertionError("the saved messages hold no such tool call")
+
+
+# --- where the content of a model request came from (AuthFI-Input-Source) --------------------------------------------
+
+ODD_REQUEST = '{"messages": [{"role": "user", "content": [{"type": "video"}]}], "max_tokens": 1}'
+
+
+async def test_a_tool_result_in_the_next_model_request_is_marked_and_the_persons_own_first_turn_is_not(
+    fake: FakeGateway,
+    integration: PydanticAIIntegration,
+    tools: AuthFIToolset,
+) -> None:
+    fake.model_script += [_use(ALLOWED), [{"type": "text", "text": "Read it."}]]
+
+    await _agent(integration, tools).run(PROMPT)
+
+    assert fake.input_sources() == [None, "untrusted"]
+
+
+async def test_a_run_of_only_what_the_person_said_sends_no_mark(
+    fake: FakeGateway, integration: PydanticAIIntegration, tools: AuthFIToolset
+) -> None:
+    fake.model_script += [[{"type": "text", "text": "Hello."}]]
+
+    await _agent(integration).run(PROMPT)
+
+    assert fake.input_sources() == [None]
+
+
+async def test_a_model_request_whose_shape_the_sdk_cannot_read_is_marked(
+    fake: FakeGateway, integration: PydanticAIIntegration, tools: AuthFIToolset
+) -> None:
+    gateway = integration.gateway
+    url = gateway.model_base_url("anthropic") + "/v1/messages"
+
+    await gateway.http_client().post(url, content=ODD_REQUEST, headers={"content-type": "application/json"})
+
+    assert fake.input_sources() == ["untrusted"]
