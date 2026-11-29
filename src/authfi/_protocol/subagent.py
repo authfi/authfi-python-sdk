@@ -54,7 +54,7 @@ def _permissions(values: Sequence[str]) -> list[str]:
         raise ConfigurationError("permissions is a list of the permissions the sub-agent needs, not a string")
     out: list[str] = []
     for value in values:
-        if not isinstance(value, str) or not value.strip() or any(c.isspace() for c in value.strip()):  # pyright: ignore[reportUnnecessaryIsInstance]
+        if not isinstance(value, str) or not value.strip() or any(c.isspace() for c in value.strip()):  # type: ignore[redundant-expr]  # pyright: ignore[reportUnnecessaryIsInstance]
             raise ConfigurationError(
                 "a permission is a name with no spaces, such as mcp:crm.read", code="sub_agent_request_invalid"
             )

@@ -90,7 +90,7 @@ class Tree:
     def handle_token(self, request: httpx.Request) -> httpx.Response:
         caller = self._caller(request)
         child = request.url.path.split("/")[-2]
-        if self.parent.get(child) != caller:
+        if caller is None or self.parent.get(child) != caller:
             return json_response(
                 {"error": {"code": "ESUBAGENT006", "message": "no such sub-agent of yours"}}, status=403
             )
@@ -201,7 +201,7 @@ def test_a_request_with_no_permission_or_a_space_is_refused_before_it_is_sent(
 ) -> None:
     for bad in ([], ["mcp:crm read"], ""):
         with pytest.raises(ConfigurationError):
-            agent.sub_agent("x", permissions=bad)  # type: ignore[arg-type]
+            agent.sub_agent("x", permissions=bad)
     with pytest.raises(ConfigurationError):
         agent.sub_agent("  ", permissions=["mcp:crm.read"])
     assert platform.calls("POST", SPAWN) == []

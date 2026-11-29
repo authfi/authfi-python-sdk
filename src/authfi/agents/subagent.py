@@ -117,7 +117,7 @@ class _SubAgentState:
     @property
     def permissions(self) -> tuple[str, ...]:
         """What it holds now: no more than its parent holds."""
-        return self.grant.capabilities
+        return tuple(self.grant.capabilities)
 
     @property
     def send_to(self) -> tuple[str, ...]:
