@@ -76,6 +76,8 @@ llama-index = [
 ]
 # litellm 1.92 releases import orjson without requiring it: the range excludes them.
 adk = ["google-adk>=2.12,<3", "litellm>=1.83,!=1.92.*,<1.106", "mcp>=1.30,<2"]
+# 1.16.0 is the lowest release the adapters job proves; xmlsec ships wheels for the platforms we run on.
+saml = ["python3-saml>=1.16.0,<2"]
 
 [project.urls]
 Homepage = "https://authfi.io"
@@ -132,6 +134,7 @@ dev = [
     "opentelemetry-sdk>=1.30,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
     "keyring>=25,<26",
+    "python3-saml>=1.16.0,<2",
 ]
 
 [tool.uv]
@@ -205,7 +208,7 @@ module = ["tests.compat.*"]
 warn_unreachable = false
 
 [[tool.mypy.overrides]]
-module = ["opentelemetry", "opentelemetry.*", "llama_index.tools.mcp", "llama_index.tools.mcp.*"]
+module = ["opentelemetry", "opentelemetry.*", "onelogin", "onelogin.*", "xmlsec", "lxml", "lxml.*", "llama_index.tools.mcp", "llama_index.tools.mcp.*"]
 ignore_missing_imports = true
 
 # LlamaIndex re-exports its instrumentation API without __all__ and ships its MCP package untyped.
