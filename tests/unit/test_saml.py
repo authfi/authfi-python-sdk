@@ -179,6 +179,19 @@ def test_an_assertion_answering_another_request_is_refused(idp: FakeIdp) -> None
     refused(sp, response, pending, "saml_in_response_to_mismatch")
 
 
+def test_a_response_with_no_in_response_to_cannot_answer_a_pending_sign_in(idp: FakeIdp) -> None:
+    sp = provider(idp)
+    pending = sp.start_sign_in()
+    refused(sp, idp.response(now=time.time(), in_response_to=None), pending, "saml_in_response_to_mismatch")
+
+
+def test_an_assertion_that_names_nobody_is_refused(idp: FakeIdp) -> None:
+    sp = provider(idp)
+    pending = sp.start_sign_in()
+    response = idp.response(now=time.time(), in_response_to=pending.request_id, name_id="")
+    refused(sp, response, pending, "saml_name_id_missing")
+
+
 def test_an_expired_assertion_is_refused(idp: FakeIdp) -> None:
     sp = provider(idp)
     pending = sp.start_sign_in()

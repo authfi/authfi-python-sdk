@@ -474,8 +474,11 @@ class SamlServiceProvider:
             raise _refuse(exc) from exc
         except Exception as exc:
             raise SamlAssertionRefused("saml_assertion_invalid", "the response could not be validated") from exc
-        if pending is None and response.get_in_response_to() is not None:
+        answered = cast("str | None", response.get_in_response_to())
+        if pending is None and answered is not None:
             raise SamlAssertionRefused("saml_in_response_to_mismatch", "an unsolicited response answers a request")
+        if pending is not None and answered != pending.request_id:
+            raise SamlAssertionRefused("saml_in_response_to_mismatch", "the response does not answer this sign-in")
         try:
             return self._accept(response, pending, now)
         except OneLogin_Saml2_ValidationError as exc:
