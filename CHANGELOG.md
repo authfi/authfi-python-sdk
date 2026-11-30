@@ -3,7 +3,9 @@
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — 0.2.0
+## [0.2.0]
+
+The first public release, on PyPI as `authfi`: `pip install authfi`.
 
 The SDK is rebuilt on one core that every area shares: people signing in, APIs verifying tokens,
 machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md).
@@ -14,6 +16,122 @@ machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md
   compare, tolerance window) and returns a typed event; `sign` makes the headers for tests.
 - `credential.admin` (`Admin`, `AsyncAdmin`): organizations, members, invitations, join requests, users, roles,
   permissions and role bindings over the public API, with typed models, pages and typed errors.
+- `Task.hand_over(to=<thumbprint>)` and `AgentAuth.take_over(...)` (and `AsyncAgentAuth.take_over`) give a whole task to
+  another process with no key travelling: the receiver reports `run_key_thumbprint()`, the sender signs a 30-second,
+  single-use key move with its run key and hands over the root and the move (`Handover`, `to_wire()` / `from_wire()`),
+  and the platform renews the root for the receiver's key and stops the sender's. Each refusal is a typed
+  `TakeOverRefused`: `KeyMoveRefused`, `KeyMoveSpent`, `TaskMoved`, `TaskEnded`, `TaskNotYours`, `TakeOverSlowDown`.
+- Every tool call through the gateway client carries one `Idempotency-Key`: fresh for each logical call, the same on
+  every attempt of it (a nonce challenge, a refused token, a server error). A test runs a whole task, a handover and a
+  takeover and finds no run key in the environment, any file, any log, an error report or any byte the gateway received.
+- A model request says where its content came from. Every model request through the gateway's HTTP clients (every adapter,
+  and Claude Code's model proxy) carries `AuthFI-Input-Source: untrusted` when it holds a tool's output (a `tool_result`
+  block, a `tool` or `function` message, a `function_call_output` item), text a framework labelled as an observation, or a
+  block or shape the SDK does not know; ADK and the OpenAI Agents adapter, which make their own model calls, decide from
+  the content they hold. A request of only what the person typed sends nothing, because the gateway reads one
+  request-level header and lets code add taint, never remove it. `with authfi.untrusted_input():` marks every model
+  request made inside it, for an app that fetches text into a user turn.
+- A workload-bound instance can ask for a task: `request_task` and `await_task` on `InstanceAuth` and `AsyncInstanceAuth` send the
+  instance's own access token as the actor (`actor_token_type` the access-token type) in place of a client assertion, which an
+  instance holds no key to sign, and the task is held by the instance's own key, the one that signs the request's proof.
+  Before this a bound agent, the only kind that can be registered, raised `instance_assertion` when it asked for a task.
+- `authfi login`, `authfi token --resource llm` and `authfi logout` give a person Claude Code's credential for the
+  project's `/llm` door (`pip install "authfi[login]"`). The login registers a public client once per machine (RFC 7591),
+  signs in with the code flow, PKCE S256 and a one-shot loopback listener (RFC 8252), and asks for `resource=<issuer>/llm`
+  with `openid llm:invoke offline_access`. The refresh token lives in the operating system's credential store and
+  nowhere else: with no usable store the login refuses before it contacts the project. `token --resource llm` renews under a
+  cross-process lock (the refresh token rotates and its reuse ends the sign-in), keeps the access token only in the
+  credential store until shortly before it expires, and on failure prints the reason on stderr and nothing on stdout.
+  `logout` revokes at the revocation endpoint and deletes what is stored. Bare `authfi token` is unchanged. See
+  [docs/claude-code.md](docs/claude-code.md). `ServerMetadata.registration_endpoint`, `WebApp.start_sign_in(resource=...)`
+  and `WebApp.revoke()` (and their async twins) are the pieces it is built from. Only the operating system's stores
+  are accepted (Keychain, Credential Locker, Secret Service, KWallet; a file backend is refused), a long refresh token
+  is kept in pieces, `login` and `logout` share the renewal's lock, a renewal of unknown outcome is never repeated with
+  the spent token, `token --resource llm` prints nothing when its environment would steer the token elsewhere or expose it (another base URL or provider, an unallowed proxy, a CA or TLS variable), and the
+  issuer comes from the discovery document.
+- `authfi claude` runs the interactive Claude Code through the AuthFI AI gateway as the agent the environment names (a person's own agent), so a team works in Claude Code with no Anthropic sign-in, subscription or key. It reuses the loopback model proxy of `authfi.claude_agent`; the environment both give Claude Code is now built in one place. Claude Code's `count_tokens`, `models` and `api/hello` calls, which the gateway's model door does not serve, are answered `404` by the proxy and sent nowhere.
+- `authfi run [--format openai|anthropic] -- TOOL [ARGS]` runs any coding tool (Codex CLI, OpenCode) through the same loopback proxy: it sets `OPENAI_BASE_URL`, `OPENAI_API_BASE` and `OPENAI_API_KEY` (or the `ANTHROPIC_*` three) to the proxy and a placeholder key, overrides and names the person's own values, keeps `AUTHFI_*` away from the tool, and replaces `{base_url}` in the tool's arguments. `ModelProxy` takes `api="openai"` to forward `POST /v1/chat/completions` and `POST /v1/responses`, and answers its refusals in that API's error shape. See [docs/agents.md](docs/agents.md).
+- `scripts/b3_np_check.py` runs the platform's DPoP refusals (Bearer, no proof, a replayed proof, a proof for another URL,
+  method or token) against a probe project on np, each beside its admitted control. `tests/unit/test_b3_dpop_window.py`
+  holds the SDK to the same rules offline: a renewal after the nonce rotated, no downgrade to Bearer after a refusal.
+- A task, a person-acting token and a token for one resource name the step their agent's framework is executing.
+  The framework exports its steps for the agent's credential, but a call made under the agent's task is signed with the
+  task's own, so its `traceparent` was fresh and unsampled and joined no stored step. The credential made from another now
+  asks through it (`link_step_owner`), after any source of its own. The registry's lock is re-entrant: a credential
+  collected while it was held, in the same thread, used to wait on itself.
+- A bound agent (`connect()` returning an `InstanceAuth` or `AsyncInstanceAuth`) asks a person and opens approvals with
+  its own credentials and no agent key: `request_user_token` and `request_approval` present its access token with
+  a DPoP proof of the instance key (method, URL and `ath`), `await_user_token` presents its attestation as the token
+  request does and returns a token bound to the instance key, and the approval read works as before. An agent with a
+  key signs in as it did. An instance admitted only to be observed is refused by the platform (403
+  `unauthorized_client` or `observe_only_instance`); the error now says to approve a configuration version and run
+  with `AUTHFI_CONFIG_VERSION` and `AUTHFI_CONFIG_DIGEST`. A wait that outlives the attestation renews it before the
+  next poll.
+- Observe mode: `AUTHFI_CONFIG_OBSERVE=1`, `connect(observe=True)` or `Configuration.observe()` signs an instance in
+  naming no version (`version` 0, empty `digest`), for a new agent while a person has an observation window open
+  for it. It is never the default: an instance that names no version and does not ask for this is still refused
+  before anything is sent, and naming a version with it is a `ConfigurationError`. When the platform refuses it, the
+  error says to ask a person to open an observation window for the agent in the console, or to set the version and
+  digest.
+- Claude Agent SDK: `options()` sets `CLAUDE_CODE_ATTRIBUTION_HEADER=0`, so Claude Code sends no `x-anthropic-billing-header` system part (its suffix changes with the first user message), and `tools=["Agent"]`, so the model is offered the agent's AuthFI tools and the sub-agent tool and none of Claude Code's other built-ins. The owner's `env` and `tools` win; see docs/frameworks.md.
+- The steps name their agents in the OpenTelemetry GenAI standard: the agent behind a step or a gateway call is the
+  nearest `gen_ai.agent.name` above it. LangGraph: the run of each compiled graph is an `invoke_agent` step named for
+  the graph (`agent_graph(..., name=...)`; `LangGraph` when LangGraph gave it none), so a sub-agent's graph run names
+  the sub-agent. Claude Agent SDK: with `export_steps`, Claude Code's trace goes through the loopback proxy, which
+  says `gen_ai.agent.name` on each span: a sub-agent's type (from the `SubagentStart` hook) and the main loop's name
+  (`options(agent_name=...)`, else `claude_code`).
+- A gateway call names the step that made it. With `export_steps()`, every tool call, model call and cloud
+  credential request carries the `traceparent` (trace id and span id) of the OpenAI Agents, LangChain, LangGraph,
+  ADK or Claude Agent SDK step executing when it is made, as that step is exported to `/otlp/v1/traces`; model
+  calls LiteLLM makes with its own HTTP client carry it too, and an MCP call is sent with the step in its
+  `_meta.traceparent`. With no step executing the value is fresh with the sampled flag off, as before.
+  LangSmith's OpenTelemetry bridge now makes a run's span from the run's UUID, so the id is known when the run
+  starts.
+- A model call that goes to the AI gateway with no DPoP proof is said once in the log: the gateway refuses such a
+  call once it enforces proofs on model calls, unless the workload is caged.
+  `authfi.gateway.learn_nonce_from` keeps the nonce a gateway asked for in an answer the caller cannot resend.
+- CrewAI's model calls answer the gateway's DPoP nonce: the nonce is kept and the provider SDK is told to try
+  again, where a nonce challenge was reported as a refused token and never learned.
+- An agent's token is bound to a key it holds (DPoP, RFC 9449), and every gateway call proves it: the
+  MCP tools, the models, `/otlp/v1/traces` and the cloud credential door. The server's nonce is
+  answered once. `af.agent(..., dpop=False)` keeps a Bearer token for a process that cannot hold the key
+  (`authfi token` does). Tokens that a person's approval or an exchange yields are bound the same way.
+- `agent.task(...)`, `request_task` and `await_task`: authority for one piece of work (a mandate), asked for
+  with a token exchange and `authorization_details`. The task is a credential: an adapter takes it in the
+  agent's place (`LangGraphIntegration(task)`), and the gateway holds each call to it. A call the task refuses
+  reaches the model with what it can still do (`ToolRefused.why`, `next_step`, `as_dict()`). A task is one
+  level deep.
+- `agent.cloud.credentials(account, role, duration)` for short-lived cloud credentials.
+
+- Extras cover each framework's major version (`google-adk` 2.x, `mcp` 2.x where the framework allows it,
+  `litellm` 1.x). `authfi[langchain]` installs only `langchain-core`; the Claude model is
+  `authfi[langchain-anthropic]`. LangSmith is never required, and `configure_tracing()` does nothing without it.
+- Instance sign-in: on a bound workload `connect()` returns an `InstanceAuth` that signs in by attestation with no key
+  to keep (a projected service-account token or a device key, then challenge, attest and a DPoP-bound token with
+  the `OAuth-Client-Attestation` headers), renews the attestation before it expires, and sends `Authorization: DPoP`
+  with a fresh proof on every call. The agent key file stays as the labelled legacy fallback. See `authfi.instance`.
+- LangSmith tracing: `authfi.otel.register()` also sets `langsmith.span.kind` and `langsmith.trace.name`, every gateway
+  decision is a `tool` child span (`authfi.decision.*`, `authfi.mandate.id`), and a secret-shaped value or a
+  credential-named attribute is replaced before any export, with content capture on or off (`authfi.tracing`).
+- `authfi.langgraph_auth`: an `Auth()` for `langgraph.json` that verifies AuthFI tokens (JWKS, DPoP proof, delegation
+  chain) and asks the project's policy engine about every thread, assistant, run, cron and store call (extra
+  `langgraph-auth`).
+- `authfi.a2a`: fetch and verify an A2A 1.0 agent card (JWS over RFC 8785, certificate chain to a root you trust),
+  call the remote agent with this agent's DPoP-bound token, and map AuthFI decisions to task states.
+- `authfi.connect()` and `connect_async()`: the credential the environment names (`AUTHFI_AGENT_ID` with a
+  key, or `AUTHFI_CLIENT_ID` with `AUTHFI_CLIENT_SECRET`), with `langchain()`, `langgraph()`,
+  `openai_agents()`, `claude_agent()` and `adk()` building the integrations. `client_credentials_from_env()`
+  on both project clients. A machine client has a gateway of its own (`m2m.gateway()`) that every
+  integration built on it shares.
+- A run id on every credential (`run_id`, `start_run()`): `X-Request-Id: <run id>.<n>` on every gateway call,
+  `authfi_run_id` in the metadata of LangChain and OpenAI Agents runs, `authfi.run_id` in the trace resource
+  attributes of ADK and Claude Code. The `User-Agent` of a machine client's gateway calls says
+  `authfi-credential/client-credentials`.
+- `authfi.otel` (extra `otel`): an OTLP/HTTP exporter to `<issuer origin>/otlp/v1/traces` that authenticates
+  with the credential's current token on every export, removes GenAI content unless allowed, and tags spans
+  with `authfi.agent_id` and `authfi.run_id`; `export_steps()` on the LangChain, LangGraph, OpenAI Agents and
+  ADK integrations, and `export_steps=True` on the Claude Agent SDK's options, wire it into each framework's
+  own tracing.
 - `AuthFI` and `AsyncAuthFI`: the project client, configured by its issuer alone, with discovery
   (RFC 8414 / OpenID), the key set, and one HTTP transport shared by every area.
 - Timeouts on every request (connect, read, and a deadline per call), and retries only where
@@ -22,7 +140,7 @@ machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md
   request id on every error.
 - `resolve_api_origin()` on both clients, for building a machine-API URL on a project with a custom domain.
 - Typed errors with stable codes (`AuthFIError.code`), including the platform's token refusal
-  codes, generated from the AuthFI kernel.
+  codes.
 - `Secret`, which does not print, pickle or serialise a credential.
 - `TokenSource` and `AsyncTokenSource`: one interface for every credential, each refusing to be
   sent to an origin it was not made for.
@@ -70,8 +188,8 @@ machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md
 - `AsyncGateway.mcp_client_factory()`: HTTP clients for MCP libraries, which get a refused token
   as a JSON-RPC error at once instead of waiting out their session timeout.
 - `authfi.claude_agent.ClaudeAgentIntegration` (extra `claude-agent`): `options()` gives Claude Code
-  the agent's token through `python -m authfi token` as its `apiKeyHelper` (renewed, never in its
-  environment), the gateway's tools through an MCP server in your process, approvals through
+  model calls through a loopback proxy in your process that sends them with the agent's credential (never in
+  Claude Code's environment), the gateway's tools through an MCP server in your process, approvals through
   `can_use_tool` with a permission mode that makes Claude Code ask it, and OpenTelemetry content off.
 - `authfi.adk.ADKIntegration` (extra `adk`): a LiteLLM model that puts the agent's token on each
   call outside ADK's traces; ADK's `McpToolset` on the gateway with the token on every request and
@@ -86,6 +204,20 @@ machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md
   against the person who signed in; `sign_out` revoking the refresh token before ending the
   session; `session()`, the person's token as a `TokenSource` shared through a `TokenStore`.
   `AsyncWebApp` is its asyncio twin.
+
+### Fixed
+
+- `approval()`, `wait_for_approval()` and `transaction_token()` prove the token when it is bound to a key. They sent it as
+  Bearer, which AuthFI refuses, so an agent could not learn that a person had decided.
+- Claude Code's model calls and its tools are one run of the agent's key. The model calls went with a Bearer
+  token from a helper process, so the gateway counted them on the agent's one coarse run while the tools
+  (which prove the key) were on another, and the steps Claude Code exported (also sent with that Bearer token) were
+  on the coarse run too. The options now point Claude Code at a loopback proxy that sends its model calls with the
+  process's credential and name the gateway's run in the exported trace.
+- `ClaudeAgentIntegration.options(export_steps=True)` could export nothing. Claude Code runs `otelHeadersHelper`
+  at its first export, which for a short run is while it shuts down, when it gives its exporter under two
+  seconds; the helper takes about a second, and a slower start (a busy machine) ran out of time with no request
+  sent. Claude Code now exports every second and keeps the helper's headers for four minutes.
 
 ### Changed
 
@@ -110,7 +242,7 @@ machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md
   replaces them.
 - Verifying a token without an audience, or without a `kid`, and accepting a JWT that is not an
   access token. These are intended breaks; see the migration guide.
-- `AgentAuth`'s default project (`https://platform.authfi.io`): an agent's project must be named.
+- `AgentAuth` no longer has a default project: an agent's project must be named.
 - CIBA and token exchange return a `DelegatedToken`, not the token response `dict`, which put a
   person's token in a printable value.
 - The single-module `authfi.py` layout. The names it exported are kept at the top level.

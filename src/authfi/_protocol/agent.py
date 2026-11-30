@@ -17,13 +17,14 @@ never sent again after it may have arrived.
 from __future__ import annotations
 
 import dataclasses
+import json
 import types
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 from urllib.parse import quote
 
-from authfi._protocol.errors import CIBA_GRANT, api_error, oauth_error
+from authfi._protocol.errors import CIBA_GRANT, api_error, oauth_error, take_over_error
 from authfi._protocol.http import Attempt, Flow, HttpRequest, HttpResponse, Retry, call, pause
 from authfi._protocol.oauth import (
     ACCESS_TOKEN_TYPE,
@@ -48,11 +49,19 @@ from authfi.secret import Secret
 
 __all__ = [
     "CIBA_GRANT",
+    "KEY_MOVE_LIFETIME",
+    "KEY_MOVE_TYP",
+    "MANDATE_CHAIN_TOKEN_TYPE",
+    "TASK_ACTOR_ASSERTION",
+    "TASK_DETAIL_TYPE",
     "TOKEN_EXCHANGE_GRANT",
     "TRANSACTION_TOKEN_PATH",
     "AgentEndpoints",
     "ApprovalRecord",
     "CibaStart",
+    "Presenter",
+    "TaskDetails",
+    "TaskPending",
     "approval_request",
     "authorize_request",
     "ciba_poll_flow",
@@ -63,14 +72,28 @@ __all__ = [
     "parse_agent_configuration",
     "parse_approval",
     "parse_ciba_start",
+    "parse_take_over",
+    "parse_task_start",
     "parse_transaction_token",
     "read_approval_request",
+    "take_over_request",
+    "task_details",
+    "task_request",
     "transaction_token_request",
 ]
 
 TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
+#: RFC 9396 ``type`` of the one ``authorization_details`` entry that asks for a task.
+TASK_DETAIL_TYPE = "authfi_mandate"
+_JWT_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:jwt"
+#: The ``actor_token_type`` of a task started by an agent that signs its own assertion.
+TASK_ACTOR_ASSERTION = _JWT_TOKEN_TYPE
+_MAX_TASK_SECONDS = 30 * 24 * 3600
 TRANSACTION_TOKEN_PATH = "/apis/regional/v1/ai/auth/transaction-token"
 _AUTHORIZE_PATH = "/apis/regional/v1/ai/auth/authorize"
+#: ``(method, url) -> headers``: the ``Authorization: DPoP`` and ``DPoP`` headers of an instance's access token for one
+#: attempt of one request. A workload-bound agent presents these in place of a client assertion.
+Presenter = Callable[[str, str], Mapping[str, str]]
 _SLOW_DOWN_STEP = 5.0
 _DEFAULT_INTERVAL = 5.0
 
@@ -141,8 +164,13 @@ def ciba_start_request(
     binding_message: str,
     scope: Sequence[str] | None,
     expires_in: int | None,
+    present: Presenter | None = None,
 ) -> HttpRequest:
-    """Ask a person to approve the agent acting for them (CIBA §7.1). Never retried after send."""
+    """Ask a person to approve the agent acting for them (CIBA §7.1). Never retried after send.
+
+    A workload-bound agent has no assertion: ``present`` makes the headers of its instance token, and the form
+    names the client only.
+    """
     if not _given(login_hint):
         raise ConfigurationError("login_hint is required: the platform must know which person to ask")
     if not _given(binding_message):
@@ -165,7 +193,11 @@ def ciba_start_request(
         headers={"Accept": "application/json"},
         form=form,
         retry=Retry.NEVER_AFTER_SEND,
-        per_attempt=lambda: auth.attempt(audience),
+        per_attempt=(
+            (lambda: Attempt(form={"client_id": auth.client_id}, headers=present("POST", endpoint)))
+            if present is not None
+            else (lambda: auth.attempt(audience))
+        ),
     )
 
 
@@ -198,8 +230,12 @@ def ciba_poll_flow(
     request_deadline: float,
     now: Callable[[], float],
     resource: str | None,
+    dpop: Callable[[str, str, str | None], str] | None = None,
+    prepare: Callable[[], Flow[None]] | None = None,
 ) -> Flow[TokenResponse]:
     """Poll until the person decides (CIBA §7.3), waiting ``interval`` before the first poll.
+
+    ``prepare`` runs before every poll: an instance renews its attestation there when the wait has outlived it.
 
     ``authorization_pending`` keeps it waiting and ``slow_down`` widens the interval by five
     seconds. A decision is raised at once: :class:`ConsentDenied`, :class:`ConsentExpired`. The next
@@ -216,10 +252,12 @@ def ciba_poll_flow(
                 "the person had not decided in time; the request is still open, and waiting on it again continues it"
             )
         yield from pause(wait)
+        if prepare is not None:
+            yield from prepare()
         form = {"grant_type": CIBA_GRANT, "auth_req_id": auth_req_id.reveal()}
         if resource:
             form["resource"] = resource
-        response = yield from call(token_request(token_endpoint, form, auth, retry=Retry.NEVER_AFTER_SEND))
+        response = yield from call(token_request(token_endpoint, form, auth, retry=Retry.NEVER_AFTER_SEND, dpop=dpop))
         if response.status == 200:
             return parse_token_response(response, "the token endpoint", grant=CIBA_GRANT)
         error = oauth_error(response, "the token endpoint", grant=CIBA_GRANT)
@@ -241,6 +279,7 @@ def exchange_request(
     actor_token: str,
     resource: str | None,
     scope: Sequence[str] | None,
+    dpop: Callable[[str, str, str | None], str] | None = None,
 ) -> HttpRequest:
     """RFC 8693 token exchange with the agent's own token as the actor, and no client authentication.
 
@@ -259,7 +298,177 @@ def exchange_request(
     scope_text = _space(scope)
     if scope_text:
         form["scope"] = scope_text
-    return token_request(token_endpoint, form, None, retry=Retry.NEVER_AFTER_SEND)
+    return token_request(token_endpoint, form, None, retry=Retry.NEVER_AFTER_SEND, dpop=dpop)
+
+
+# --- tasks ----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class TaskDetails:
+    """What the platform granted for a task: the ``authfi_mandate`` entry of the token answer."""
+
+    mandate_id: str
+    template: str
+    tools: tuple[str, ...]
+    budgets: Mapping[str, int]
+    expires_at: str | None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class TaskPending:
+    """A task a person must approve first. ``auth_req_id`` is a bearer handle, held as a :class:`Secret`."""
+
+    auth_req_id: Secret
+    mandate_id: str
+    interval: float
+    approval_url: str | None
+
+    def __repr__(self) -> str:
+        return f"TaskPending(mandate_id={self.mandate_id!r}, interval={self.interval})"
+
+
+def task_request(
+    token_endpoint: str,
+    *,
+    subject_token: str,
+    actor_assertion: Callable[[str], str],
+    template: str,
+    params: Mapping[str, Any] | None,
+    ttl_seconds: int | None,
+    resource: str | None,
+    dpop: Callable[[str, str, str | None], str],
+    actor_token_type: str = _JWT_TOKEN_TYPE,
+) -> HttpRequest:
+    """RFC 8693 exchange with RFC 9396 ``authorization_details`` that asks for a task. Never retried after send.
+
+    The person's token is the ``subject_token``. The ``actor_token`` is the agent's own signed assertion,
+    new for every attempt, that names the DPoP key that will hold the task; the request carries a proof of
+    that key. There is no client authentication: the actor assertion is the agent's. A workload-bound instance
+    holds no key it can sign an assertion with: its actor is its own access token (``actor_token_type`` the
+    access-token type), bound to the key that signs the request's proof, which then holds the task.
+    """
+    if not _given(template):
+        raise ConfigurationError("template is required: it is the task's name, such as support.refund")
+    if params is not None and not isinstance(cast(object, params), Mapping):
+        raise ConfigurationError("params is a mapping of the template's parameters")
+    detail: dict[str, Any] = {"type": TASK_DETAIL_TYPE, "template": template.strip(), "params": dict(params or {})}
+    if ttl_seconds is not None:
+        if not 0 < ttl_seconds <= _MAX_TASK_SECONDS:
+            raise ConfigurationError("ttl_seconds must be from 1 second to 30 days")
+        detail["ttl_seconds"] = int(ttl_seconds)
+    try:
+        details = json.dumps([detail], separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError("params must be JSON: strings, numbers, booleans, lists and mappings") from exc
+    form = {
+        "grant_type": TOKEN_EXCHANGE_GRANT,
+        "subject_token": subject_token,
+        "subject_token_type": ACCESS_TOKEN_TYPE,
+        "actor_token_type": actor_token_type,
+        "authorization_details": details,
+    }
+    if resource:
+        form["resource"] = resource
+    return dataclasses.replace(
+        token_request(token_endpoint, form, None, retry=Retry.NEVER_AFTER_SEND, dpop=dpop),
+        per_attempt=lambda: Attempt(form={"actor_token": actor_assertion(token_endpoint)}),
+    )
+
+
+#: The ``subject_token_type`` of a root presented for renewal: the task's own chain.
+MANDATE_CHAIN_TOKEN_TYPE = "urn:authfi:params:oauth:token-type:mandate-chain"
+#: The ``typ`` of the JWS the key that holds a task signs to hand it to another key.
+KEY_MOVE_TYP = "mandate-key-move+jwt"
+#: Seconds a key move lives. The platform accepts at most 60; a move is one use and short.
+KEY_MOVE_LIFETIME = 30
+
+
+def take_over_request(
+    token_endpoint: str,
+    *,
+    root: str,
+    mandate_id: str,
+    key_move: str,
+    actor_assertion: Callable[[str], str],
+    dpop: Callable[[str, str, str | None], str],
+) -> HttpRequest:
+    """The renewal that moves a task to the key of this request: the handed-over root and the sender's key move.
+
+    The ``actor_token`` is the agent's own assertion, new for every attempt, naming the key that signs the proof.
+    Never sent again after it may have arrived: the key move is good once.
+    """
+    if not _given(root) or not _given(mandate_id) or not _given(key_move):
+        raise ConfigurationError("a takeover needs the root, the task's id and the key move")
+    details = json.dumps([{"type": TASK_DETAIL_TYPE, "mandate_id": mandate_id}], separators=(",", ":"))
+    form = {
+        "grant_type": TOKEN_EXCHANGE_GRANT,
+        "subject_token": root,
+        "subject_token_type": MANDATE_CHAIN_TOKEN_TYPE,
+        "actor_token_type": _JWT_TOKEN_TYPE,
+        "authorization_details": details,
+        "authfi_key_move": key_move,
+    }
+    return dataclasses.replace(
+        token_request(token_endpoint, form, None, retry=Retry.NEVER_AFTER_SEND, dpop=dpop),
+        per_attempt=lambda: Attempt(form={"actor_token": actor_assertion(token_endpoint)}),
+    )
+
+
+def parse_take_over(response: HttpResponse) -> TokenResponse:
+    """The task's new root, or the typed refusal (see :func:`~authfi._protocol.errors.take_over_error`)."""
+    if response.status != 200:
+        raise take_over_error(response, "the token endpoint")
+    return parse_token_response(response, "the token endpoint", grant=TOKEN_EXCHANGE_GRANT)
+
+
+def parse_task_start(response: HttpResponse) -> TokenResponse | TaskPending:
+    """The task's first token, or the wait for the person's approval (``authorization_pending``), or the refusal."""
+    body = response.json_object() or {}
+    if response.status == 400 and body.get("error") == "authorization_pending":
+        auth_req_id = body.get("auth_req_id")
+        mandate_id = body.get("authfi_mandate_id")
+        if not isinstance(auth_req_id, str) or not auth_req_id or not isinstance(mandate_id, str) or not mandate_id:
+            raise OAuthError("invalid_response", "the token endpoint held the task without a request to wait on", 400)
+        interval = body.get("interval")
+        url = body.get("approval_url")
+        return TaskPending(
+            auth_req_id=Secret(auth_req_id),
+            mandate_id=mandate_id,
+            interval=float(interval) if isinstance(interval, int | float) and interval > 0 else _DEFAULT_INTERVAL,
+            approval_url=url if isinstance(url, str) and url else None,
+        )
+    return parse_token_response(response, "the token endpoint", grant=TOKEN_EXCHANGE_GRANT)
+
+
+def task_details(response: TokenResponse) -> TaskDetails:
+    """The ``authfi_mandate`` entry of a task's token answer (RFC 9396 section 7)."""
+    entries = response.extra.get("authorization_details")
+    if isinstance(entries, list):
+        for entry in cast(list[object], entries):
+            if isinstance(entry, dict) and cast(dict[str, Any], entry).get("type") == TASK_DETAIL_TYPE:
+                found = cast(dict[str, Any], entry)
+                tools = found.get("tools")
+                budgets = found.get("budgets")
+                expires = found.get("expires_at")
+                return TaskDetails(
+                    mandate_id=str(found.get("mandate_id") or ""),
+                    template=str(found.get("template") or ""),
+                    tools=tuple(t for t in cast(list[object], tools) if isinstance(t, str))
+                    if isinstance(tools, list)
+                    else (),
+                    budgets=types.MappingProxyType(
+                        {
+                            k: v
+                            for k, v in cast(dict[str, Any], budgets).items()
+                            if isinstance(v, int) and not isinstance(v, bool)
+                        }
+                        if isinstance(budgets, dict)
+                        else {}
+                    ),
+                    expires_at=expires if isinstance(expires, str) and expires else None,
+                )
+    raise OAuthError("invalid_response", "the token endpoint answered a task without its authorization_details", 200)
 
 
 # --- the action gate -------------------------------------------------------------------------------
@@ -288,9 +497,14 @@ def _data(response: HttpResponse, what: str, ok: tuple[int, ...] = (200,)) -> di
     return cast(dict[str, Any], data)
 
 
+def transaction_token_url(api_origin: str) -> str:
+    """Where a transaction token is minted."""
+    return api_origin + TRANSACTION_TOKEN_PATH
+
+
 def transaction_token_request(
-    api_origin: str,
-    bearer: str,
+    url: str,
+    credential: Mapping[str, str],
     *,
     action: str,
     resource: str | None,
@@ -306,9 +520,9 @@ def transaction_token_request(
         body["context"] = dict(context)
     return _json_request(
         "POST",
-        api_origin + TRANSACTION_TOKEN_PATH,
+        url,
         "the transaction-token endpoint",
-        {"Authorization": "Bearer " + bearer},
+        credential,
         body,
     )
 
@@ -387,13 +601,17 @@ def approval_request(
     endpoint: str,
     *,
     agent_id: str,
-    sign: Callable[[str], str],
+    sign: Callable[[str], str] | None,
     audience: str,
     action: str,
     context: Mapping[str, Any] | None,
     expires_in: int,
+    present: Presenter | None = None,
 ) -> HttpRequest:
     """Open an approval for ``action``, signing a new assertion for ``audience`` on every attempt.
+
+    A workload-bound agent has no assertion to sign (``sign`` is ``None``): ``present`` makes the headers of its
+    instance token, with a new proof on every attempt, and the body carries no credential.
 
     Never retried after send: a retry would open a second one. When it is sent again, because the
     request provably never left or the platform answered 429 or 503 with ``Retry-After``, the
@@ -407,25 +625,34 @@ def approval_request(
     if context:
         body["context"] = dict(context)
     request = _json_request("POST", endpoint, "the approval endpoint", {}, body)
+    if present is not None:
+        return dataclasses.replace(request, per_attempt=lambda: Attempt(headers=present("POST", endpoint)))
+    if sign is None:
+        raise ConfigurationError("an approval is opened with a signed assertion or with the instance's token")
+    signer = sign
     return dataclasses.replace(
         request,
         per_attempt=lambda: Attempt(
             json_body={
                 "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-                "client_assertion": sign(audience),
+                "client_assertion": signer(audience),
             }
         ),
     )
 
 
-def read_approval_request(template: str, approval_id: str, bearer: str) -> HttpRequest:
-    """Read approval ``approval_id`` with the agent's own token."""
+def approval_url(template: str, approval_id: str) -> str:
+    """Where approval ``approval_id`` is read."""
     if "{id}" not in template:
         raise DiscoveryError("the approval endpoint has no {id} in it", code="metadata_invalid")
     if not _given(approval_id):
         raise ConfigurationError("approval_id is required")
-    url = template.replace("{id}", quote(approval_id.strip(), safe=""))
-    return _json_request("GET", url, "the approval endpoint", {"Authorization": "Bearer " + bearer}, None)
+    return template.replace("{id}", quote(approval_id.strip(), safe=""))
+
+
+def read_approval_request(url: str, credential: Mapping[str, str]) -> HttpRequest:
+    """Read the approval at ``url`` with the agent's own credential."""
+    return _json_request("GET", url, "the approval endpoint", credential, None)
 
 
 def parse_approval(response: HttpResponse, *, reading: bool) -> ApprovalRecord:

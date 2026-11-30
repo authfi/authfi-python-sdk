@@ -253,11 +253,14 @@ def test_tracing_has_no_content_unless_asked(adk: ADKIntegration, monkeypatch: p
 
     assert os.environ["ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS"] == "false"
     assert os.environ["OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"] == "NO_CONTENT"
-    assert os.environ["OTEL_RESOURCE_ATTRIBUTES"] == f"service.name=x,authfi.agent_id={AGENT}"
+    assert (
+        os.environ["OTEL_RESOURCE_ATTRIBUTES"] == f"service.name=x,authfi.agent_id={AGENT},authfi.run_id={adk.run_id}"
+    )
     adk.configure_tracing(capture_content=True)
     assert os.environ["ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS"] == "true"
-    assert "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT" not in os.environ
+    assert os.environ["OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"] == "SPAN_ONLY"
     monkeypatch.delenv("ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS")
+    monkeypatch.delenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT")
 
 
 @pytest.fixture(scope="module")
@@ -390,3 +393,118 @@ def test_the_pending_approval_extends_the_one_vocabulary() -> None:
 
     assert issubclass(PendingApproval, Base)
     assert list(PendingApproval.__dataclass_fields__) == ["approval_id", "tool", "args", "call_id"]
+
+
+async def test_export_steps_sends_adks_spans_to_authfi_with_no_content(
+    fake: FakeGateway, adk: ADKIntegration, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
+    import asyncio
+    import os
+
+    from opentelemetry.sdk.trace import TracerProvider
+
+    for name in ("ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS", "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+    provider = TracerProvider()
+    assert adk.export_steps(tracer_provider=provider) is provider
+    assert os.environ["OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"] == "NO_CONTENT"
+    assert f"authfi.run_id={adk.run_id}" in os.environ["OTEL_RESOURCE_ATTRIBUTES"]
+    await adk.gateway.source.token()  # the credential's loop is known once it has been used
+
+    with provider.get_tracer("adk").start_as_current_span(
+        "invoke_agent research", attributes={"gen_ai.input.messages": "ada@example.com"}
+    ):
+        pass
+    await asyncio.to_thread(provider.force_flush)
+    await asyncio.to_thread(provider.shutdown)
+
+    (step,) = fake.exported_spans()
+    assert step["attributes"]["authfi.agent_id"] == AGENT
+    assert step["attributes"]["authfi.run_id"] == adk.run_id
+    assert "gen_ai.input.messages" not in step["attributes"]
+    assert step["headers"]["authorization"].startswith("Bearer tok-minted-")
+
+
+# --- every gateway call names the step that made it -------------------------------------------------------
+
+
+@pytest.fixture
+def global_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADK traces through the global OpenTelemetry provider: give this test a fresh one."""
+    from google.adk.telemetry import tracing
+    from opentelemetry import trace
+    from opentelemetry.util._once import Once
+
+    monkeypatch.setattr(trace, "_TRACER_PROVIDER", None)
+    monkeypatch.setattr(trace, "_TRACER_PROVIDER_SET_ONCE", Once())
+    if hasattr(tracing.tracer, "_real_tracer"):  # a proxy that an earlier test may have bound to its provider
+        monkeypatch.setattr(tracing.tracer, "_real_tracer", None)
+
+
+def _step_of(headers: dict[str, str]) -> tuple[str, str, str]:
+    """``(trace id, span id, flags)`` of a request's ``traceparent``."""
+    _, trace_id, span_id, flags = headers["traceparent"].split("-")
+    return trace_id, span_id, flags
+
+
+async def test_a_model_call_and_a_tool_call_name_the_step_that_made_them(
+    fake: FakeGateway, adk: ADKIntegration, global_tracing: None
+) -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
+    import asyncio
+
+    provider = adk.export_steps()
+    fake.model_script += [_use(ALLOWED), [{"type": "text", "text": "It has an overview."}]]
+
+    await Run(adk).ask("Describe the wiki")
+    await asyncio.to_thread(provider.force_flush)
+
+    exported = {(s["trace_id"], s["span_id"]): s["name"] for s in fake.exported_spans()}
+    models = [_step_of(r["headers"]) for r in fake.model_requests()]
+    calls = [_step_of(headers) for headers, _ in fake.tool_requests()]
+    assert len(models) == 2 and len(calls) == 1
+    for trace_id, span_id, _ in models:
+        assert exported[(trace_id, span_id)].startswith("generate_content ")
+    assert models[0][1] != models[1][1]
+    # The MCP session was opened inside the agent's step; the call names the tool's own.
+    assert exported[calls[0][:2]] == f"execute_tool {ALLOWED}"
+    provider.shutdown()
+
+
+# --- where the content of a model request came from (AuthFI-Input-Source) --------------------------------------------
+
+ODD_REQUEST = '{"messages": [{"role": "user", "content": [{"type": "video"}]}], "max_tokens": 1}'
+
+
+async def test_a_tool_result_in_the_next_model_request_is_marked_and_the_persons_own_first_turn_is_not(
+    fake: FakeGateway,
+    adk: ADKIntegration,
+) -> None:
+    fake.model_script += [_use(ALLOWED), [{"type": "text", "text": "Read it."}]]
+
+    await Run(adk).ask("Describe the wiki")
+
+    assert fake.input_sources() == [None, "untrusted"]
+
+
+async def test_a_run_of_only_what_the_person_said_sends_no_mark(fake: FakeGateway, adk: ADKIntegration) -> None:
+    fake.model_script += [[{"type": "text", "text": "Hello."}]]
+
+    await Run(adk).ask("Hello")
+
+    assert fake.input_sources() == [None]
+
+
+async def test_a_model_request_whose_shape_the_sdk_cannot_read_is_marked(
+    fake: FakeGateway, adk: ADKIntegration
+) -> None:
+    gateway = adk.gateway
+    url = gateway.model_base_url("anthropic") + "/v1/messages"
+
+    await gateway.http_client().post(url, content=ODD_REQUEST, headers={"content-type": "application/json"})
+
+    assert fake.input_sources() == ["untrusted"]

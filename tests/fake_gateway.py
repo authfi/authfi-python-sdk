@@ -8,7 +8,8 @@ It speaks the wire the platform speaks today:
 - ``/mcp``: MCP over streamable HTTP with JSON answers, tool names ``<server>__<tool>``, a refusal
   as an ``isError`` result with ``_meta["io.authfi/refusal"]``, a hold as the gateway's exact
   "Waiting for approval ..." text;
-- ``/mcp/v1/messages``: the Anthropic Messages API, playing back ``model_script``;
+- ``/mcp/v1/messages``, ``/mcp/v1/chat/completions`` and ``/mcp/v1/responses``: the Anthropic Messages, OpenAI
+  Chat Completions and OpenAI Responses APIs, playing back ``model_script``;
 - the approval address, which answers 403 unless ``approvals_readable``.
 
 A bearer starting with ``tok-`` is accepted; anything else gets 401. Every request is kept.
@@ -123,8 +124,42 @@ class FakeGateway:
                 out.append((r["headers"], cast(dict[str, Any], body.get("params") or {})))
         return out
 
+    def exported_spans(self) -> list[dict[str, Any]]:
+        """Every span the agent exported to ``/otlp/v1/traces``: its name, ids, attributes and the export's headers."""
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+
+        out: list[dict[str, Any]] = []
+        for r in self.requests:
+            if r["path"] != "/otlp/v1/traces":
+                continue
+            request = ExportTraceServiceRequest()
+            request.ParseFromString(r["body"])
+            for resource in request.resource_spans:
+                for scope in resource.scope_spans:
+                    for span in scope.spans:
+                        attributes = {kv.key: kv.value.string_value or kv.value.int_value for kv in span.attributes}
+                        out.append(
+                            {
+                                "name": span.name,
+                                "attributes": attributes,
+                                "headers": r["headers"],
+                                "trace_id": span.trace_id.hex(),
+                                "span_id": span.span_id.hex(),
+                                "parent_span_id": span.parent_span_id.hex(),
+                            }
+                        )
+        return out
+
+    def input_sources(self) -> list[str | None]:
+        """The ``AuthFI-Input-Source`` of each model request, in order: ``None`` where the request sent none."""
+        return [r["headers"].get("authfi-input-source") for r in self.model_requests()]
+
     def model_requests(self) -> list[dict[str, Any]]:
         return [r for r in self.requests if r["path"].endswith("/v1/messages")]
+
+    def model_calls(self, suffix: str) -> list[dict[str, Any]]:
+        """Every request to the model route ending in ``suffix`` (``/v1/responses``, ``/v1/chat/completions``)."""
+        return [r for r in self.requests if r["path"].endswith(suffix)]
 
     # --- internals -----------------------------------------------------------------------------------
 
@@ -203,10 +238,14 @@ class FakeGateway:
                 {"WWW-Authenticate": 'Bearer error="invalid_token", error_description="revoked"'},
                 (b'{"error":"invalid_token"}'),
             )
+        if path == "/otlp/v1/traces":
+            return 200, {"Content-Type": "application/x-protobuf"}, b""
         if path.endswith("/v1/messages"):
             return self._model(json.loads(body))
         if path.endswith("/v1/chat/completions"):
             return self._chat(json.loads(body))
+        if path.endswith("/v1/responses"):
+            return self._response(json.loads(body))
         message = cast(dict[str, Any], json.loads(body))
         method, rid = message.get("method"), message.get("id")
         if rid is None:
@@ -309,6 +348,12 @@ class FakeGateway:
         text = "".join(str(b.get("text", "")) for b in blocks)
         return 200, {}, _chat_answer(request.get("model"), text)
 
+    def _response(self, request: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
+        with self._lock:
+            blocks = self.model_script.pop(0) if self.model_script else [{"type": "text", "text": "Done."}]
+        text = "".join(str(b.get("text", "")) for b in blocks)
+        return 200, {}, _response_answer(request.get("model"), text)
+
     def _model(self, request: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
         with self._lock:
             blocks = self.model_script.pop(0) if self.model_script else [{"type": "text", "text": "Done."}]
@@ -351,6 +396,25 @@ def _chat_answer(model: object, text: str) -> bytes:
             "model": model,
             "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+        }
+    ).encode()
+
+
+def _response_answer(model: object, text: str) -> bytes:
+    return json.dumps(
+        {
+            "id": "resp_" + uuid.uuid4().hex[:12],
+            "object": "response",
+            "status": "completed",
+            "model": model,
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": text, "annotations": []}],
+                }
+            ],
+            "usage": {"input_tokens": 3, "output_tokens": 2, "total_tokens": 5},
         }
     ).encode()
 
