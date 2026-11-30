@@ -381,8 +381,10 @@ async def test_resolve_returns_a_call_nobody_decided_in_time(readable: FakeGatew
         integration = PydanticAIIntegration(af.agent(AGENT, key))
         async with integration.toolset(approval_poll=True, poll_interval=0.01, approval_timeout=0.05) as tools:
             _, result = await _deferred(readable, integration, tools)
+            before = len(readable.tool_requests())
             (waiting,) = await tools.resolve(result.output, DeferredToolResults())
     assert readable.pending() == [waiting.approval_id]
+    assert len(readable.tool_requests()) == before + 1  # sent again once, not again after a poll that ended pending
 
 
 async def test_an_agent_revoked_while_resolve_waits_raises(readable: FakeGateway, key: AgentKey) -> None:

@@ -1255,6 +1255,21 @@ async def test_an_undecided_approval_is_refused_for_now_when_the_poll_times_out(
         assert len(readable.pending()) == 1
 
 
+async def test_a_poll_that_ends_pending_is_refused_for_now_even_with_time_left(
+    readable: FakeGateway, key_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claude, project = await _polling(readable, key_file, approval_timeout=30)
+
+    async def undecided(*_: Any, **__: Any) -> str:
+        return "pending"
+
+    async with project:
+        monkeypatch.setattr(claude.gateway, "await_approval", undecided)
+        decision = await asyncio.wait_for(claude.can_use_tool(_name(STEP_UP), ARGS, CONTEXT), 5)
+        assert isinstance(decision, PermissionResultDeny)
+        assert "did not come in time" in decision.message
+
+
 async def test_an_agent_revoked_while_waiting_ends_the_run(readable: FakeGateway, key_file: Path) -> None:
     claude, project = await _polling(readable, key_file)
     async with project:
