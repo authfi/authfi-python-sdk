@@ -29,6 +29,7 @@ from authfi.tokens import AsyncTokenSource, Destinations, TokenSource
 
 if TYPE_CHECKING:
     from authfi._protocol.oauth import TokenResponse
+    from authfi.admin import Admin, AsyncAdmin
     from authfi.client import AsyncAuthFI, AuthFI
 
 __all__ = ["AsyncClientCredentials", "ClientCredentials"]
@@ -134,6 +135,7 @@ class ClientCredentials(FrameworkCredential, TokenSource):
         )
         self.project = project
         self._cache: SyncCache[Secret] = SyncCache(project.clock, max_entries=1)
+        self._admin: Admin | None = None
         self._gateway: Gateway | None = None
 
     @property
@@ -166,6 +168,15 @@ class ClientCredentials(FrameworkCredential, TokenSource):
             return response.access_token, lifetime_for(response)
 
         return self._cache.get(self._config.key, mint, refresh=force).reveal()
+
+    @property
+    def admin(self) -> Admin:
+        """The admin API (organizations, users, roles, bindings) called with this client's token."""
+        if self._admin is None:
+            from authfi.admin import Admin
+
+            self._admin = Admin(self, project=self.project)
+        return self._admin
 
     def gateway(self) -> Gateway:
         """The AuthFI gateways (MCP tools, models) with this client's token, one per credential.
@@ -209,6 +220,7 @@ class AsyncClientCredentials(FrameworkCredential, AsyncTokenSource):
         )
         self.project = project
         self._cache: AsyncCache[Secret] = AsyncCache(project.clock, max_entries=1)
+        self._admin: AsyncAdmin | None = None
         self._gateway: AsyncGateway | None = None
 
     @property
@@ -241,6 +253,15 @@ class AsyncClientCredentials(FrameworkCredential, AsyncTokenSource):
             return response.access_token, lifetime_for(response)
 
         return (await self._cache.get(self._config.key, mint, refresh=force)).reveal()
+
+    @property
+    def admin(self) -> AsyncAdmin:
+        """The admin API (organizations, users, roles, bindings) called with this client's token."""
+        if self._admin is None:
+            from authfi.admin import AsyncAdmin
+
+            self._admin = AsyncAdmin(self, project=self.project)
+        return self._admin
 
     def gateway(self) -> AsyncGateway:
         """See :meth:`ClientCredentials.gateway`."""

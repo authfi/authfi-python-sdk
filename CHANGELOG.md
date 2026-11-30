@@ -12,6 +12,10 @@ machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md
 
 ### Added
 
+- `authfi.webhooks.verify`: checks `X-AuthFI-Signature-256` (HMAC-SHA256 over timestamp, `.` and the body, constant-time
+  compare, tolerance window) and returns a typed event; `sign` makes the headers for tests.
+- `credential.admin` (`Admin`, `AsyncAdmin`): organizations, members, invitations, join requests, users, roles,
+  permissions and role bindings over the public API, with typed models, pages and typed errors.
 - `Task.hand_over(to=<thumbprint>)` and `AgentAuth.take_over(...)` (and `AsyncAgentAuth.take_over`) give a whole task to
   another process with no key travelling: the receiver reports `run_key_thumbprint()`, the sender signs a 30-second,
   single-use key move with its run key and hands over the root and the move (`Handover`, `to_wire()` / `from_wire()`),

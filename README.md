@@ -200,6 +200,8 @@ to be pickled or serialised, and gives its value only through `reveal()`.
 - [Signing people in to a web app](https://github.com/authfi/authfi-python-sdk/blob/main/docs/signin.md)
 - [Protecting an API: the verifier, FastAPI, Flask](https://github.com/authfi/authfi-python-sdk/blob/main/docs/verify.md)
 - [Machine clients](https://github.com/authfi/authfi-python-sdk/blob/main/docs/machine.md)
+- [Organizations, users and roles from your backend](https://github.com/authfi/authfi-python-sdk/blob/main/docs/admin.md)
+- [Verifying webhooks](https://github.com/authfi/authfi-python-sdk/blob/main/docs/webhooks.md)
 - [Claude Code as yourself: `authfi login` and the `/llm` door](https://github.com/authfi/authfi-python-sdk/blob/main/docs/claude-code.md)
 - [AI agents: keys, tokens, acting for a person, the action gate, approvals](https://github.com/authfi/authfi-python-sdk/blob/main/docs/agents.md)
 - [The AuthFI gateways: tools, models, cloud credentials](https://github.com/authfi/authfi-python-sdk/blob/main/docs/gateway.md)

@@ -25,6 +25,7 @@ from authfi._protocol.input_source import untrusted_input
 from authfi._protocol.oauth import CLIENT_ASSERTION_TYPE
 from authfi._transport import user_agent
 from authfi._version import __version__
+from authfi.admin import Admin, AsyncAdmin
 from authfi.agents import (
     ActionDecision,
     AgentAuth,
@@ -150,9 +151,11 @@ __all__ = [
     "APIError",
     "AccessToken",
     "ActionDecision",
+    "Admin",
     "AgentAuth",
     "AgentKey",
     "Approval",
+    "AsyncAdmin",
     "AsyncAgentAuth",
     "AsyncAuthFI",
     "AsyncClientCredentials",
