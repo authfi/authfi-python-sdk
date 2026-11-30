@@ -1,6 +1,6 @@
 """LangGraph: the gateway's governed tools, refusals the model reads, and approvals through ``interrupt()``.
 
-``pip install "authfi[langgraph] @ git+https://github.com/authfi/authfi-python-sdk@main"``
+``pip install "authfi[langgraph]"``
 
 ::
 
@@ -55,18 +55,18 @@ try:
     from langgraph.types import Command, interrupt
     from mcp.types import CallToolResult, TextContent
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError(
-        "authfi.langgraph needs LangGraph: "
-        "pip install 'authfi[langgraph] @ git+https://github.com/authfi/authfi-python-sdk@main'"
-    ) from exc
+    raise ImportError("authfi.langgraph needs LangGraph: pip install 'authfi[langgraph]'") from exc
 
 from authfi._adapters import async_gateway_for
 from authfi.gateway import HOLD_MESSAGE, AsyncGateway, ToolAllowed, ToolRefused, token_refusal
-from authfi.langchain import AuthFIChatAnthropic, LangChainIntegration
+from authfi.langchain import LangChainIntegration
 from authfi.tokens import AsyncTokenSource
 
 if TYPE_CHECKING:
+    from opentelemetry.sdk.trace import TracerProvider
+
     from authfi.client import AsyncAuthFI
+    from authfi.langchain_anthropic import AuthFIChatAnthropic
 
 __all__ = [
     "APPROVAL_NODE",
@@ -162,10 +162,22 @@ class LangGraphIntegration:
     # --- the model ------------------------------------------------------------------------------------
 
     def chat_model(self, model: str, **kwargs: Any) -> AuthFIChatAnthropic:
-        """A Claude model on the AI gateway, as :meth:`authfi.langchain.LangChainIntegration.chat_model`."""
+        """A Claude model on the AI gateway, as :meth:`authfi.langchain.LangChainIntegration.chat_model`.
+
+        Needs ``authfi[langchain-anthropic]``; any other LangChain chat model can be used with the graph.
+        """
         return self.langchain.chat_model(model, **kwargs)
 
     configure_tracing = staticmethod(LangChainIntegration.configure_tracing)
+
+    @property
+    def run_id(self) -> str:
+        """The credential's run, as :attr:`authfi.langchain.LangChainIntegration.run_id`."""
+        return self.langchain.run_id
+
+    def export_steps(self, *, capture_content: bool = False, **options: Any) -> TracerProvider:
+        """Send this agent's steps to AuthFI; see :meth:`authfi.langchain.LangChainIntegration.export_steps`."""
+        return self.langchain.export_steps(capture_content=capture_content, **options)
 
     # --- tools ----------------------------------------------------------------------------------------
 
@@ -329,11 +341,16 @@ class LangGraphIntegration:
         *,
         checkpointer: BaseCheckpointSaver[Any] | bool | None = None,
         prompt: str | None = None,
+        name: str | None = None,
     ) -> CompiledStateGraph[Any, Any, Any, Any]:
         """A tool-calling agent: the model, LangGraph's tool node, and the approval node after it.
 
         ``model`` is :meth:`chat_model` (or any chat model), ``tools`` the list from :meth:`tools`.
         Approvals need a checkpointer: ``interrupt()`` pauses the run in it.
+
+        ``name`` is the agent's name, the graph's (as ``StateGraph.compile(name=...)``): the steps
+        :meth:`export_steps` sends say ``gen_ai.agent.name`` with it, for the graph's own calls and for a
+        sub-agent's graph run inside a tool. A graph given no name has LangGraph's default, ``LangGraph``.
         """
         bound = model.bind_tools(list(tools)) if tools else model
 
@@ -354,7 +371,9 @@ class LangGraphIntegration:
             graph.add_conditional_edges(APPROVAL_NODE, route_after_tools, [APPROVAL_NODE, "agent"])
         else:
             graph.add_edge("agent", END)
-        return graph.compile(checkpointer=checkpointer)  # pyright: ignore[reportUnknownMemberType]
+        if name is None:
+            return graph.compile(checkpointer=checkpointer)  # pyright: ignore[reportUnknownMemberType]
+        return graph.compile(checkpointer=checkpointer, name=name)  # pyright: ignore[reportUnknownMemberType]
 
 
 _HELD_KEY = "authfi_held_approval_id"

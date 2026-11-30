@@ -15,14 +15,19 @@ the model as the tool's answer. Only the token itself being refused (HTTP 401) i
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
+from urllib.parse import urlsplit
 
 import httpx
 
+from authfi import _dpop
+from authfi._decision_span import record_decision
+from authfi._log import warn_once
 from authfi._protocol.gateway import (
     APPROVAL_ARGUMENT,
     CLOUD_PATH,
@@ -40,7 +45,16 @@ from authfi._protocol.gateway import (
     strip_approval_argument,
     with_approval,
 )
-from authfi._protocol.ids import inject_traceparent, request_id
+from authfi._protocol.http import HttpRequest
+from authfi._protocol.ids import (
+    IdempotencyLedger,
+    inject_traceparent,
+    request_id,
+    step_traceparent,
+    valid_traceparent,
+)
+from authfi._protocol.input_source import HEADER as INPUT_SOURCE_HEADER
+from authfi._protocol.input_source import UNTRUSTED, is_model_request, request_is_untrusted
 from authfi._transport import user_agent
 from authfi.errors import ConfigurationError, GatewayTokenRefused
 from authfi.tokens import AsyncTokenSource, TokenSource
@@ -61,10 +75,15 @@ __all__ = [
     "ToolApprovalRequired",
     "ToolOutcome",
     "ToolRefused",
+    "asked_for_nonce",
+    "learn_nonce_from",
     "token_refusal",
 ]
 
 ModelApi = Literal["anthropic", "openai"]
+
+#: Where the AI gateway's model routes begin, under the gateway's resource.
+MODEL_PATH_PREFIX = "/mcp/v1/"
 
 #: The JSON-RPC error an MCP client gets when the gateway refuses the token (see ``mcp_client_factory``).
 TOKEN_REFUSED_RPC_CODE = -32001
@@ -116,7 +135,10 @@ def _refused_response(response: object) -> GatewayTokenRefused | None:
 
 
 def _refused_rpc_error(error: BaseException) -> GatewayTokenRefused | None:
+    # The mcp 1.x SDK keeps the JSON-RPC error's data on ``error.error``; the 2.x SDK keeps it on the error itself.
     data = getattr(getattr(error, "error", None), "data", None)
+    if not isinstance(data, Mapping):
+        data = getattr(error, "data", None)
     if not isinstance(data, Mapping):
         return None
     detail = cast(Mapping[str, Any], data)
@@ -146,8 +168,74 @@ def token_refusal(error: BaseException) -> GatewayTokenRefused | None:
     return None
 
 
+def asked_for_nonce(error: BaseException) -> bool:
+    """``True`` once ``error`` is the gateway asking for its DPoP nonce: it is learned, so send the call once more.
+
+    For a client that cannot answer by itself (LiteLLM, given the proof in a header). A call the gateway
+    refused for its token is not this: that is :func:`token_refusal`.
+    """
+    seen: set[int] = set()
+    stack: list[BaseException | None] = [error]
+    while stack:
+        current = stack.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        response = getattr(current, "response", None)
+        headers = getattr(response, "headers", None)
+        get = getattr(headers, "get", None)
+        if callable(get) and getattr(response, "status_code", None) == 401:
+            try:
+                url = str(getattr(getattr(response, "request", None), "url", "") or "")
+            except RuntimeError:  # a response built without its request
+                url = ""
+            challenge, nonce = get("www-authenticate"), get("dpop-nonce")
+            if (
+                url
+                and isinstance(challenge, str)
+                and isinstance(nonce, str)
+                and _dpop.learn_nonce(url, 401, challenge, nonce)
+            ):
+                return True
+        stack.extend(getattr(current, "exceptions", None) or ())
+        stack.append(current.__cause__)
+        stack.append(current.__context__)
+    return False
+
+
+def learn_nonce_from(response: object, url: str) -> bool:
+    """Keep the nonce an httpx or httpx2 ``response`` asked for; ``True`` when it refused the call for want of one.
+
+    For a client that makes the request itself and cannot send it again (CrewAI's transport interceptor): the
+    next attempt, which the provider SDK's retry makes, then carries the nonce.
+    """
+    headers = getattr(response, "headers", None)
+    get = getattr(headers, "get", None)
+    status = getattr(response, "status_code", None)
+    if not callable(get) or not isinstance(status, int):
+        return False
+    challenge, nonce = get("www-authenticate"), get("dpop-nonce")
+    return _dpop.learn_nonce(
+        url, status, challenge if isinstance(challenge, str) else None, nonce if isinstance(nonce, str) else None
+    )
+
+
 def _ignore(refused: GatewayTokenRefused | None) -> None:
     return None
+
+
+def _proofless(headers: Mapping[str, str]) -> tuple[dict[str, str], Callable[[str, str, str | None], str] | None]:
+    """``headers`` without their proof, and the signer that makes one per attempt (``None`` for a Bearer token)."""
+    signer = getattr(headers, "signer", None)
+    if signer is None:  # a credential of your own: its proof, if it made one, goes as it is
+        return dict(headers), None
+    return {k: v for k, v in headers.items() if k.lower() != "dpop"}, signer
+
+
+#: Set on the answer a refused token was turned into: the call is still to be sent again, with its key.
+_REFUSED_EXTENSION = "authfi_token_refused"
+#: Statuses that leave a tool call open: the caller may send it again, and the attempt must carry the same key.
+_OPEN_STATUSES = frozenset({401, 408, 425, 429})
 
 
 class _RefusalAsJsonRpc:
@@ -167,6 +255,12 @@ class _RefusalAsJsonRpc:
                 self._seen(None)
             return response
         challenge = response.headers.get("www-authenticate")
+        if not request.extensions.get("authfi_nonce_asked") and _dpop.is_nonce_challenge_headers(
+            401, challenge, response.headers.get("dpop-nonce")
+        ):
+            # The server wants its nonce in the proof: the credential's auth flow sends the call once more.
+            request.extensions["authfi_nonce_asked"] = True
+            return response
         self._seen(GatewayTokenRefused(str(request.url), challenge))
         if request.method != "POST":
             return response
@@ -187,6 +281,7 @@ class _RefusalAsJsonRpc:
             200,
             json={"jsonrpc": "2.0", "id": rid, "error": error},
             request=request,
+            extensions={_REFUSED_EXTENSION: True},
         )
 
     async def __aenter__(self) -> _RefusalAsJsonRpc:
@@ -200,11 +295,55 @@ class _RefusalAsJsonRpc:
         await self._inner.aclose()
 
 
+class CloudAccess:
+    """Cloud credentials for the agent, on the gateway: ``agent.cloud.credentials("prod", "deployer")``."""
+
+    def __init__(self, gateway: Gateway) -> None:
+        self._gateway = gateway
+
+    def credentials(
+        self,
+        account: str,
+        role: str,
+        duration: int = 900,
+        *,
+        session_policy: Mapping[str, Any] | None = None,
+        approval_id: str | None = None,
+    ) -> CloudCredentialOutcome:
+        """:meth:`Gateway.cloud_credentials` with ``duration`` seconds (1 to 900) for ``role`` in ``account``."""
+        return self._gateway.cloud_credentials(
+            account, role, expires_in=duration, session_policy=session_policy, approval_id=approval_id
+        )
+
+
+class AsyncCloudAccess:
+    """See :class:`CloudAccess`; for asyncio code."""
+
+    def __init__(self, gateway: AsyncGateway) -> None:
+        self._gateway = gateway
+
+    async def credentials(
+        self,
+        account: str,
+        role: str,
+        duration: int = 900,
+        *,
+        session_policy: Mapping[str, Any] | None = None,
+        approval_id: str | None = None,
+    ) -> CloudCredentialOutcome:
+        """See :meth:`CloudAccess.credentials`."""
+        return await self._gateway.cloud_credentials(
+            account, role, expires_in=duration, session_policy=session_policy, approval_id=approval_id
+        )
+
+
 class _GatewayBase:
     def __init__(self, project: AuthFI | AsyncAuthFI) -> None:
         self._project = project
         #: ``<issuer>/mcp``: the MCP gateway, and the base URL of the Anthropic API on the AI gateway.
         self.mcp_url = project.issuer + "/mcp"
+        self._mcp_path = urlsplit(self.mcp_url).path
+        self._calls = IdempotencyLedger()
 
     def model_base_url(self, api: ModelApi) -> str:
         """The base URL to give a provider SDK: ``<issuer>/mcp`` for Anthropic, ``<issuer>/mcp/v1`` for OpenAI."""
@@ -229,8 +368,13 @@ class _GatewayBase:
 
     @staticmethod
     def read_result(result: object) -> ToolOutcome:
-        """What the gateway did with one tool call (see :class:`ToolOutcome`)."""
-        return read_result(result)
+        """What the gateway did with one tool call (see :class:`ToolOutcome`).
+
+        The decision is also recorded as a child span of the current OpenTelemetry span, when there is one.
+        """
+        outcome = read_result(result)
+        record_decision(outcome)
+        return outcome
 
     @staticmethod
     def with_approval(arguments: Mapping[str, Any] | None, approval_id: str) -> dict[str, Any]:
@@ -247,13 +391,116 @@ class _GatewayBase:
             )
         return clean
 
+    def _user_agent(self) -> str:
+        """The ``User-Agent``; a machine client's calls say so, which the gateway records as the caller's claim."""
+        kind = getattr(getattr(self, "source", None), "credential_kind", "agent")
+        return user_agent("authfi-credential/client-credentials" if kind == "client_credentials" else None)
+
+    def _next_request_id(self) -> str:
+        """``<run id>.<n>`` for a credential that has a run, else a fresh id for the call."""
+        next_in_run = getattr(getattr(self, "source", None), "next_request_id", None)
+        return cast(str, next_in_run()) if callable(next_in_run) else request_id()
+
     def _stamp(self, request: httpx.Request) -> None:
+        self._warn_if_unproven(request)
+        self._mark_input_source(request)
         if "x-request-id" not in request.headers:
-            request.headers["X-Request-Id"] = request_id()
+            request.headers["X-Request-Id"] = self._next_request_id()
+        self._idempotent(request)
         headers = dict(request.headers)
-        inject_traceparent(headers)
+        carried = self._carried_traceparent(request)
+        if carried is not None:
+            headers.setdefault("traceparent", carried)
+        inject_traceparent(headers, getattr(self, "source", None))
         if "traceparent" in headers and "traceparent" not in request.headers:
             request.headers["traceparent"] = headers["traceparent"]
+
+    @staticmethod
+    def _mark_input_source(request: httpx.Request) -> None:
+        """Mark a model request that holds content which did not come from the person.
+
+        That is tool output, fetched text or anything this code cannot tell. It only adds the header: the gateway lets
+        code add taint and never remove it.
+        """
+        path = request.url.path
+        if request.method != "POST" or not is_model_request(path) or INPUT_SOURCE_HEADER in request.headers:
+            return
+        try:
+            body: bytes | None = request.content
+        except httpx.RequestNotRead:  # a streamed body cannot be read here
+            body = None
+        if request_is_untrusted(path, body):
+            request.headers[INPUT_SOURCE_HEADER] = UNTRUSTED
+
+    def _stepped(self, request: HttpRequest) -> HttpRequest:
+        """``request`` carrying the executing step's ``traceparent``; without a step the transport adds its own."""
+        stepped = step_traceparent(getattr(self, "source", None))
+        return replace(request, headers={**request.headers, "traceparent": stepped}) if stepped else request
+
+    def _rpc_message(self, request: httpx.Request) -> Mapping[str, Any] | None:
+        """The JSON-RPC message a POST to the MCP gateway carries, when the body can be read."""
+        if request.method != "POST" or request.url.path != self._mcp_path:
+            return None
+        try:
+            body: object = json.loads(request.content)
+        except (httpx.RequestNotRead, ValueError):  # a streamed body, or not JSON
+            return None
+        return cast("Mapping[str, Any]", body) if isinstance(body, dict) else None
+
+    def _carried_traceparent(self, request: httpx.Request) -> str | None:
+        """The step an MCP request names in its ``_meta.traceparent``, which is the one that made the call.
+
+        An MCP client sends a request from a background task that began with its session, so the step that is
+        executing when the request leaves is the session's, not the call's. The MCP convention for trace context
+        is ``params._meta.traceparent``, which the caller writes while its own step is current.
+        """
+        body = self._rpc_message(request)
+        params = body.get("params") if body is not None else None
+        meta = cast("Mapping[str, Any]", params).get("_meta") if isinstance(params, dict) else None
+        return valid_traceparent(cast("Mapping[str, Any]", meta).get("traceparent")) if isinstance(meta, dict) else None
+
+    def _idempotent(self, request: httpx.Request) -> None:
+        """Give a ``tools/call`` its ``Idempotency-Key``: fresh for each logical call, the same on each attempt of it.
+
+        The call is named by its session, JSON-RPC id, tool and arguments (without an approval id, which the
+        adapter adds when it sends a held call again). A key the caller set is kept.
+        """
+        body = self._rpc_message(request)
+        if body is None or body.get("method") != "tools/call":
+            return
+        params = body.get("params")
+        fields: Mapping[str, Any] = cast("Mapping[str, Any]", params) if isinstance(params, dict) else {}
+        arguments: object = fields.get("arguments")
+        shown, _ = strip_approval_argument(
+            cast("Mapping[str, Any]", arguments) if isinstance(arguments, dict) else None
+        )
+        digest = hashlib.sha256(json.dumps(shown, sort_keys=True, separators=(",", ":"), default=str).encode()).digest()
+        call = (request.headers.get("mcp-session-id", ""), repr(body.get("id")), str(fields.get("name")), digest)
+        request.extensions["authfi_call"] = call
+        if "idempotency-key" not in request.headers:
+            request.headers["Idempotency-Key"] = self._calls.key(call)
+
+    def _answered(self, response: httpx.Response) -> None:
+        """Forget the key of a call the platform answered, so a later call that looks the same is a new one."""
+        call = response.request.extensions.get("authfi_call")
+        if call is None or response.extensions.get(_REFUSED_EXTENSION):
+            return
+        if response.status_code not in _OPEN_STATUSES and response.status_code < 500:
+            self._calls.done(call)
+
+    def _warn_if_unproven(self, request: httpx.Request) -> None:
+        """Say once that a model call has no DPoP proof, which the AI gateway refuses when its check enforces."""
+        path = request.url.path
+        if not path.startswith(MODEL_PATH_PREFIX) or "dpop" in request.headers:
+            return
+        warn_once(
+            self._project.logger,
+            ("model-call-unproven", self.mcp_url),
+            "a model call to %s carries a Bearer token and no DPoP proof; the AI gateway refuses such a call once its "
+            "proof check (MCP_MODEL_PROOF_CHECK) is enforced, unless the workload is caged. Use a credential that is "
+            "bound to this process's key (authfi.connect(), or agent(..., dpop=True)).",
+            self.mcp_url,
+        )
 
     def _now(self) -> float:
         return self._project.clock.time()
@@ -269,6 +516,8 @@ class Gateway(_GatewayBase):
         self.project = project
         self.source = source
         self._clients: dict[str, Any] = {}
+        #: Short-lived cloud credentials: ``gateway.cloud.credentials(account, role)``.
+        self.cloud = CloudAccess(self)
         project._track(self)  # pyright: ignore[reportPrivateUsage]
 
     @overload
@@ -305,14 +554,17 @@ class Gateway(_GatewayBase):
         def on_request(request: Any) -> None:
             self._stamp(request)
 
+        def on_response(response: Any) -> None:
+            self._answered(response)
+
         return package.Client(
             auth=self.source.httpx_auth(package),
             follow_redirects=False,
             timeout=timeout
             if timeout is not None
             else package.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0),
-            headers={"User-Agent": user_agent(), **(headers or {})},
-            event_hooks={"request": [on_request]},
+            headers={"User-Agent": self._user_agent(), **(headers or {})},
+            event_hooks={"request": [on_request], "response": [on_response]},
         )
 
     def cloud_credentials(
@@ -332,16 +584,18 @@ class Gateway(_GatewayBase):
         """
         api_origin = self.project.resolve_api_origin()
         url = api_origin + CLOUD_PATH
+        authorization, proof = _proofless(self.source.headers("POST", url))
         request = cloud_request(
             api_origin,
-            self.source.headers("POST", url),
+            authorization,
             account=account,
             role=role,
             expires_in=expires_in,
             session_policy=session_policy,
             approval_id=approval_id,
+            dpop=proof,
         )
-        response = self.project._transport.send(request)  # pyright: ignore[reportPrivateUsage]
+        response = self.project._transport.send(self._stepped(request))  # pyright: ignore[reportPrivateUsage]
         if response.status == 401:
             raise GatewayTokenRefused(url, response.header("WWW-Authenticate"), request_id=response.answer_request_id)
         credential, held = parse_cloud(response, self._now())
@@ -373,6 +627,8 @@ class AsyncGateway(_GatewayBase):
         #: accepted again. For frameworks that turn every tool failure into text for the model.
         self.token_refused: GatewayTokenRefused | None = None
         self._clients: dict[str, Any] = {}
+        #: See :attr:`Gateway.cloud`.
+        self.cloud = AsyncCloudAccess(self)
         project._track(self)  # pyright: ignore[reportPrivateUsage]
 
     @overload
@@ -408,14 +664,17 @@ class AsyncGateway(_GatewayBase):
         async def on_request(request: Any) -> None:
             self._stamp(request)
 
+        async def on_response(response: Any) -> None:
+            self._answered(response)
+
         return package.AsyncClient(
             auth=self.source.httpx_auth(package),
             follow_redirects=False,
             timeout=timeout
             if timeout is not None
             else package.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0),
-            headers={"User-Agent": user_agent(), **(headers or {})},
-            event_hooks={"request": [on_request]},
+            headers={"User-Agent": self._user_agent(), **(headers or {})},
+            event_hooks={"request": [on_request], "response": [on_response]},
             transport=transport,
         )
 
@@ -453,16 +712,18 @@ class AsyncGateway(_GatewayBase):
         """See :meth:`Gateway.cloud_credentials`."""
         api_origin = await self.project.resolve_api_origin()
         url = api_origin + CLOUD_PATH
+        authorization, proof = _proofless(await self.source.headers("POST", url))
         request = cloud_request(
             api_origin,
-            await self.source.headers("POST", url),
+            authorization,
             account=account,
             role=role,
             expires_in=expires_in,
             session_policy=session_policy,
             approval_id=approval_id,
+            dpop=proof,
         )
-        response = await self.project._transport.send(request)  # pyright: ignore[reportPrivateUsage]
+        response = await self.project._transport.send(self._stepped(request))  # pyright: ignore[reportPrivateUsage]
         if response.status == 401:
             raise GatewayTokenRefused(url, response.header("WWW-Authenticate"), request_id=response.answer_request_id)
         credential, held = parse_cloud(response, self._now())

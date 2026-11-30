@@ -24,21 +24,28 @@ import asyncio
 import math
 import threading
 import warnings
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, Self, cast, overload
 
 from typing_extensions import deprecated
 
+from authfi import _dpop
 from authfi._cache import AsyncCache, SyncCache
+from authfi._frameworks import FrameworkCredential
 from authfi._protocol.agent import (
     CIBA_GRANT,
+    TASK_ACTOR_ASSERTION,
     TOKEN_EXCHANGE_GRANT,
     AgentEndpoints,
     ApprovalRecord,
     CibaStart,
+    Presenter,
+    TaskPending,
     approval_request,
+    approval_url,
     authorize_request,
     ciba_poll_flow,
     ciba_start_request,
@@ -48,26 +55,37 @@ from authfi._protocol.agent import (
     parse_agent_configuration,
     parse_approval,
     parse_ciba_start,
+    parse_take_over,
+    parse_task_start,
     parse_transaction_token,
     read_approval_request,
+    take_over_request,
+    task_details,
+    task_request,
     transaction_token_request,
+    transaction_token_url,
 )
 from authfi._protocol.discovery import ServerMetadata, ttl_from_headers
-from authfi._protocol.http import DOCUMENT_LIMIT, HttpRequest, HttpResponse, Retry
+from authfi._protocol.http import DOCUMENT_LIMIT, Flow, HttpRequest, HttpResponse, Retry
+from authfi._protocol.ids import link_step_owner
 from authfi._protocol.oauth import ClientAuth, TokenResponse, client_credentials_request, parse_token_response
 from authfi.agents._legacy import LegacyAgentMixin, is_legacy_agent, legacy_agent_arguments
 from authfi.agents.keys import Signer, client_assertion
+from authfi.agents.task import AsyncTask, Handover, Task, refuse_nested
 from authfi.errors import (
     AuthFIDeprecationWarning,
+    AuthFIError,
     ConfigurationError,
     ConsentExpired,
     DiscoveryError,
+    KeyMoveRefused,
     NotSupportedError,
+    OAuthError,
     WaitTimeout,
 )
-from authfi.gateway import AsyncGateway, Gateway
+from authfi.gateway import AsyncCloudAccess, AsyncGateway, CloudAccess, Gateway
 from authfi.secret import Secret
-from authfi.tokens import AsyncTokenSource, Destinations, TokenSource
+from authfi.tokens import AsyncTokenSource, Destinations, TokenSource, check_destination
 from authfi.verify import Principal
 
 if TYPE_CHECKING:
@@ -174,6 +192,8 @@ class _Minted:
     access_token: Secret
     capabilities: frozenset[str]
     expires_at: float
+    #: The key the token is bound to (``cnf.jkt``), or ``None`` for a Bearer token.
+    key: _dpop.DPoPKey | None = None
 
 
 def _capabilities(response: TokenResponse) -> frozenset[str]:
@@ -259,6 +279,7 @@ class _AgentBase:
         send_to: Sequence[str],
         refresh_skew: float,
         legacy: bool = False,
+        dpop: bool = True,
     ) -> None:
         agent = str(agent_id or "").strip()
         if not agent:
@@ -277,10 +298,15 @@ class _AgentBase:
             self._refuse_customer_resource(project, send_to)
         self._destinations = Destinations(project, self.resource, send_to)
         self.refresh_skew = float(refresh_skew)
+        #: ``False`` for a credential handed to a process that cannot hold this one's key (a Bearer token).
+        self.dpop = bool(dpop)
         self._project_ref = project
         self._auth = ClientAuth.private_key_jwt(agent, self._assertion)
         self._clock = project.clock
         self._log = project.logger
+        #: The key of the token whose headers were last made: what a gateway call signs its proof with.
+        self._last_key: _dpop.DPoPKey | None = None
+        self._bearer_warned = False
 
     def _refuse_customer_resource(self, project: AuthFI | AsyncAuthFI, send_to: Sequence[str]) -> None:
         """The agent's own token is for AuthFI; a customer API's token is ``for_resource(...)``.
@@ -302,6 +328,25 @@ class _AgentBase:
     def _assertion(self, audience: str) -> str:
         return client_assertion(self.key, self.agent_id, audience, now=self._clock.time())
 
+    def _explain(self, error: AuthFIError) -> AuthFIError:
+        """``error`` as the caller should read it. An agent key adds nothing; an instance names its own fixes."""
+        return error
+
+    @contextmanager
+    def _explaining(self) -> Generator[None]:
+        """Raise what :meth:`_explain` makes of a platform refusal inside the block."""
+        try:
+            yield
+        except AuthFIError as error:
+            explained = self._explain(error)
+            if explained is error:
+                raise
+            raise explained from error
+
+    def _ciba_key(self, metadata: ServerMetadata, resource: str | None) -> _dpop.DPoPKey | None:
+        """The key the CIBA redeem is proved with and the delegated token bound to."""
+        return self._proof_key(metadata, resource)
+
     @property
     def send_to(self) -> tuple[str, ...]:
         """See :attr:`authfi.TokenSource.send_to`."""
@@ -310,10 +355,117 @@ class _AgentBase:
     def _resource(self, resource: str | None) -> str | None:
         return resource.strip() if resource else self.resource
 
-    def _minted(self, response: TokenResponse) -> tuple[_Minted, float]:
+    def _minted(self, response: TokenResponse, key: _dpop.DPoPKey | None) -> tuple[_Minted, float]:
         lifetime = float(response.expires_in or 300)
-        minted = _Minted(response.access_token, _capabilities(response), self._clock.time() + lifetime)
+        minted = _Minted(response.access_token, _capabilities(response), self._clock.time() + lifetime, key)
         return minted, max(1.0, lifetime - self.refresh_skew)
+
+    def _proof_key(self, metadata: ServerMetadata, resource: str | None) -> _dpop.DPoPKey | None:
+        """The run key to bind a token for ``resource`` to: this process's, if the project accepts its algorithm.
+
+        Only a token for AuthFI itself is bound. One for a customer's API is a Bearer token: that API verifies it,
+        and an API verifying with this SDK does not take a proof.
+        """
+        if not self._project_ref.names_authfi(resource):
+            return None
+        if not self.dpop:
+            self._warn_bearer("dpop=False: this agent's tokens for AuthFI are Bearer")
+            return None
+        key = _dpop.key_for(metadata.dpop_signing_alg_values_supported)
+        if key is None:
+            self._warn_bearer("the project accepts no DPoP algorithm this process has: agent tokens stay Bearer")
+        return key
+
+    def _warn_bearer(self, why: str) -> None:
+        """Say once, at warning level, that this agent's token is not bound to a key.
+
+        A project can require sender-constrained agent tokens, and a new project does: the platform then refuses to
+        mint an unbound token, so the fallback that used to be silent is a failure waiting for the day the project
+        moves. The first sight of it is a warning, not an INFO line nobody reads.
+        """
+        if self._bearer_warned:
+            return
+        self._bearer_warned = True
+        self._log.warning("%s. A project that requires sender-constrained agent tokens will refuse it.", why)
+
+    def _signer(self, key: _dpop.DPoPKey | None) -> Callable[[str, str, str | None], str] | None:
+        return _dpop.signer(key, self._clock.time) if key is not None else None
+
+    def _bearing(
+        self, minted: _Minted, method: str, url: str, send_to: Sequence[str] | None = None
+    ) -> _dpop.AuthHeaders:
+        """The headers that send ``minted`` to ``url``: a proof of its key when it is bound.
+
+        ``send_to`` is where the token may go: AuthFI's origins unless it is for a customer's API.
+        """
+        check_destination(url, self.send_to if send_to is None else send_to)
+        self._last_key = minted.key
+        return _dpop.authorization_headers(
+            minted.access_token.reveal(), minted.key, method, url, clock=self._clock.time
+        )
+
+    #: The ``actor_token_type`` of a task's start: an assertion the agent's own key signs, unless it holds none.
+    _task_actor_type: str = TASK_ACTOR_ASSERTION
+
+    def _task_actor(self, key: _dpop.DPoPKey) -> Callable[[str], str]:
+        """Signs the actor assertion of a task's start: the agent's, naming the key that will hold the task."""
+
+        def sign(audience: str) -> str:
+            return client_assertion(
+                self.key, self.agent_id, audience, now=self._clock.time(), confirmation={"jkt": key.thumbprint}
+            )
+
+        return sign
+
+    def _task_key(self, metadata: ServerMetadata) -> _dpop.DPoPKey:
+        _exchange_supported(metadata)
+        key = _dpop.key_for(metadata.dpop_signing_alg_values_supported)
+        if key is None:
+            raise NotSupportedError(
+                "dpop", "This AuthFI project accepts no DPoP key this process can make, so it cannot hold a task."
+            )
+        return key
+
+    def _task_root(self, response: TokenResponse, key: _dpop.DPoPKey) -> _dpop.DPoPKey:
+        held = _dpop.bound_key(response, key)
+        if held is None:
+            raise OAuthError(
+                "invalid_response", "the token endpoint answered a task that no key holds: it is not usable", 200
+            )
+        return held
+
+    def _take_over_request(self, handover: Handover, key: _dpop.DPoPKey, endpoint: str) -> HttpRequest:
+        """The request that moves ``handover``'s task to ``key``, after the refusals that need no platform."""
+        if handover.to != key.thumbprint:
+            raise ConfigurationError(
+                "this handover was signed for another process's key: ask this process for its run_key_thumbprint() "
+                "and have the sender hand over to that",
+                code="handover_for_another_key",
+            )
+        if self._clock.time() >= handover.expires_at:
+            raise KeyMoveRefused("invalid_grant", "the key move has expired: it lives 30 seconds, ask for a new one")
+        return take_over_request(
+            endpoint,
+            root=handover.root.reveal(),
+            mandate_id=handover.mandate_id,
+            key_move=handover.move.reveal(),
+            actor_assertion=self._task_actor(key),
+            dpop=_dpop.signer(key, self._clock.time),
+        )
+
+    def _taken_over(self, handover: Handover, response: TokenResponse, key: _dpop.DPoPKey) -> _dpop.DPoPKey:
+        """The key that holds the task the platform answered, which must be the one that was handed over."""
+        held = self._task_root(response, key)
+        if task_details(response).mandate_id != handover.mandate_id:
+            raise OAuthError(
+                "invalid_response", "the token endpoint answered a different task than was handed over", 200
+            )
+        self._log.info("agent %s took over task %s", self.agent_id, handover.mandate_id)
+        return held
+
+    def _pending_task(self, pending: TaskPending) -> TaskPending:
+        self._log.info("agent %s asked a person to approve task %s", self.agent_id, pending.mandate_id)
+        return pending
 
     def _ciba_request(self, start: CibaStart, now: float) -> CibaRequest:
         return CibaRequest(
@@ -336,12 +488,13 @@ class _AgentBase:
 class _AgentResource(TokenSource):
     """The agent's own token for one resource, sent only to that resource's origins."""
 
-    __slots__ = ("_agent", "_destinations", "_resource")
+    __slots__ = ("__weakref__", "_agent", "_destinations", "_resource")
 
     def __init__(self, agent: AgentAuth, resource: str, destinations: Destinations) -> None:
         self._agent = agent
         self._resource = resource
         self._destinations = destinations
+        link_step_owner(self, agent)
 
     @property
     def send_to(self) -> tuple[str, ...]:
@@ -351,6 +504,22 @@ class _AgentResource(TokenSource):
     def token(self, *, force: bool = False) -> str:
         """The agent's token for this resource."""
         return self._agent.token(resource=self._resource, force=force)
+
+    def headers(self, method: str, url: str) -> dict[str, str]:
+        """The token for this resource to ``url``, with a proof of its key when it is bound."""
+        check_destination(url, self.send_to)
+        minted = self._agent._own(self._resource, False)  # pyright: ignore[reportPrivateUsage]
+        return self._agent._bearing(minted, method, url, self.send_to)  # pyright: ignore[reportPrivateUsage]
+
+    def retry_headers(
+        self, method: str, url: str, status: int, www_authenticate: str | None, nonce: str | None
+    ) -> dict[str, str] | None:
+        """The one retry a server nonce asks for."""
+        if self._agent._own(self._resource, False).key is not None and _dpop.learn_nonce(  # pyright: ignore[reportPrivateUsage]
+            url, status, www_authenticate, nonce
+        ):
+            return self.headers(method, url)
+        return None
 
     def __repr__(self) -> str:
         return f"AgentAuth.for_resource({self._resource!r})"
@@ -368,7 +537,19 @@ class DelegatedToken(TokenSource):
     It does not print its token and does not pickle: a checkpoint stores an id, never a token.
     """
 
-    __slots__ = ("_current", "_destinations", "_lock", "_renew", "_skew", "_time", "actor", "project", "subject", "via")
+    __slots__ = (
+        "__weakref__",
+        "_current",
+        "_destinations",
+        "_lock",
+        "_renew",
+        "_skew",
+        "_time",
+        "actor",
+        "project",
+        "subject",
+        "via",
+    )
 
     def __init__(
         self,
@@ -377,13 +558,17 @@ class DelegatedToken(TokenSource):
         via: Literal["ciba", "exchange"],
         agent_id: str,
         destinations: Destinations,
-        renew: Callable[[], TokenResponse] | None,
+        renew: Callable[[], tuple[TokenResponse, _dpop.DPoPKey | None]] | None,
         refresh_skew: float,
         time: Callable[[], float],
         project: Any = None,
+        key: _dpop.DPoPKey | None = None,
+        steps_of: object | None = None,
     ) -> None:
         #: The project that issued the token: what the gateway helpers and adapters attach to.
         self.project = project
+        if steps_of is not None:  # the agent the framework exports its steps for: this token's calls name them
+            link_step_owner(self, steps_of)
         self.via: Literal["ciba", "exchange"] = via
         self._renew = renew
         self._skew = refresh_skew
@@ -392,14 +577,14 @@ class DelegatedToken(TokenSource):
         self._lock = threading.Lock()
         self.subject: Principal
         self.actor: Principal
-        self._current: tuple[Secret, float, frozenset[str]]
-        self._take(response, agent_id)
+        self._current: tuple[Secret, float, frozenset[str], _dpop.DPoPKey | None]
+        self._take(response, key, agent_id)
 
-    def _take(self, response: TokenResponse, agent_id: str) -> None:
+    def _take(self, response: TokenResponse, key: _dpop.DPoPKey | None, agent_id: str) -> None:
         subject, actor, scopes = _labels(response.access_token.reveal(), agent_id)
         self.subject, self.actor = subject, actor
         lifetime = float(response.expires_in or 300)
-        self._current = (response.access_token, self._time() + lifetime, response.scope or scopes)
+        self._current = (response.access_token, self._time() + lifetime, response.scope or scopes, key)
 
     @property
     def send_to(self) -> tuple[str, ...]:
@@ -419,7 +604,7 @@ class DelegatedToken(TokenSource):
     def token(self, *, force: bool = False) -> str:
         """The current token; renewed (exchange) or refused (:class:`ConsentExpired`) near its expiry."""
         with self._lock:
-            token, expires_at, _ = self._current
+            token, expires_at, *_ = self._current
             if not force and self._time() < expires_at - self._skew:
                 return token.reveal()
             if self._renew is None:
@@ -427,8 +612,26 @@ class DelegatedToken(TokenSource):
                     "expired_token",
                     f"the token acting for {self.subject} has run out, and only they can approve again",
                 )
-            self._take(self._renew(), self.actor.id)
+            self._take(*self._renew(), self.actor.id)
             return self._current[0].reveal()
+
+    def headers(self, method: str, url: str) -> dict[str, str]:
+        """The token to ``url``, with a proof of its key when it is bound to one."""
+        check_destination(url, self.send_to)
+        token = self.token()
+        return _dpop.authorization_headers(token, self._current[3], method, url, clock=self._time)
+
+    def bound_key(self) -> _dpop.DPoPKey | None:
+        """The key the token is bound to, or ``None`` for a Bearer token."""
+        return self._current[3]
+
+    def retry_headers(
+        self, method: str, url: str, status: int, www_authenticate: str | None, nonce: str | None
+    ) -> dict[str, str] | None:
+        """The one retry a server nonce asks for."""
+        if self._current[3] is not None and _dpop.learn_nonce(url, status, www_authenticate, nonce):
+            return self.headers(method, url)
+        return None
 
     def __repr__(self) -> str:
         return (
@@ -452,7 +655,19 @@ class DelegatedToken(TokenSource):
 class AsyncDelegatedToken(AsyncTokenSource):
     """See :class:`DelegatedToken`; for asyncio code."""
 
-    __slots__ = ("_current", "_destinations", "_lock", "_renew", "_skew", "_time", "actor", "project", "subject", "via")
+    __slots__ = (
+        "__weakref__",
+        "_current",
+        "_destinations",
+        "_lock",
+        "_renew",
+        "_skew",
+        "_time",
+        "actor",
+        "project",
+        "subject",
+        "via",
+    )
 
     def __init__(
         self,
@@ -461,13 +676,17 @@ class AsyncDelegatedToken(AsyncTokenSource):
         via: Literal["ciba", "exchange"],
         agent_id: str,
         destinations: Destinations,
-        renew: Callable[[], Awaitable[TokenResponse]] | None,
+        renew: Callable[[], Awaitable[tuple[TokenResponse, _dpop.DPoPKey | None]]] | None,
         refresh_skew: float,
         time: Callable[[], float],
         project: Any = None,
+        key: _dpop.DPoPKey | None = None,
+        steps_of: object | None = None,
     ) -> None:
         #: The project that issued the token: what the gateway helpers and adapters attach to.
         self.project = project
+        if steps_of is not None:  # the agent the framework exports its steps for: this token's calls name them
+            link_step_owner(self, steps_of)
         self.via: Literal["ciba", "exchange"] = via
         self._renew = renew
         self._skew = refresh_skew
@@ -476,14 +695,14 @@ class AsyncDelegatedToken(AsyncTokenSource):
         self._lock = asyncio.Lock()
         self.subject: Principal
         self.actor: Principal
-        self._current: tuple[Secret, float, frozenset[str]]
-        self._take(response, agent_id)
+        self._current: tuple[Secret, float, frozenset[str], _dpop.DPoPKey | None]
+        self._take(response, key, agent_id)
 
-    def _take(self, response: TokenResponse, agent_id: str) -> None:
+    def _take(self, response: TokenResponse, key: _dpop.DPoPKey | None, agent_id: str) -> None:
         subject, actor, scopes = _labels(response.access_token.reveal(), agent_id)
         self.subject, self.actor = subject, actor
         lifetime = float(response.expires_in or 300)
-        self._current = (response.access_token, self._time() + lifetime, response.scope or scopes)
+        self._current = (response.access_token, self._time() + lifetime, response.scope or scopes, key)
 
     @property
     def send_to(self) -> tuple[str, ...]:
@@ -503,7 +722,7 @@ class AsyncDelegatedToken(AsyncTokenSource):
     async def token(self, *, force: bool = False) -> str:
         """See :meth:`DelegatedToken.token`."""
         async with self._lock:
-            token, expires_at, _ = self._current
+            token, expires_at, *_ = self._current
             if not force and self._time() < expires_at - self._skew:
                 return token.reveal()
             if self._renew is None:
@@ -511,8 +730,26 @@ class AsyncDelegatedToken(AsyncTokenSource):
                     "expired_token",
                     f"the token acting for {self.subject} has run out, and only they can approve again",
                 )
-            self._take(await self._renew(), self.actor.id)
+            self._take(*(await self._renew()), self.actor.id)
             return self._current[0].reveal()
+
+    async def headers(self, method: str, url: str) -> dict[str, str]:
+        """See :meth:`DelegatedToken.headers`."""
+        check_destination(url, self.send_to)
+        token = await self.token()
+        return _dpop.authorization_headers(token, self._current[3], method, url, clock=self._time)
+
+    def bound_key(self) -> _dpop.DPoPKey | None:
+        """The key the token is bound to, or ``None`` for a Bearer token."""
+        return self._current[3]
+
+    async def retry_headers(
+        self, method: str, url: str, status: int, www_authenticate: str | None, nonce: str | None
+    ) -> dict[str, str] | None:
+        """The one retry a server nonce asks for."""
+        if self._current[3] is not None and _dpop.learn_nonce(url, status, www_authenticate, nonce):
+            return await self.headers(method, url)
+        return None
 
     def __repr__(self) -> str:
         return (
@@ -553,7 +790,15 @@ def _subject_value(subject_token: TokenSource | Secret) -> str:
     raise ConfigurationError("subject_token must be a TokenSource or a Secret, never a plain string")
 
 
-class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
+async def _async_subject_value(subject_token: AsyncTokenSource | Secret) -> str:
+    if isinstance(subject_token, Secret):
+        return subject_token.reveal()
+    if isinstance(subject_token, AsyncTokenSource):  # pyright: ignore[reportUnnecessaryIsInstance]
+        return await subject_token.token()
+    raise ConfigurationError("subject_token must be an AsyncTokenSource or a Secret, never a plain string")
+
+
+class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
     """An AI agent, for blocking code. Make it with :meth:`authfi.AuthFI.agent`.
 
     It is a :class:`~authfi.TokenSource` for its own token (``<issuer>/mcp`` unless ``resource``
@@ -569,6 +814,7 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
         *,
         resource: str | None = None,
         refresh_skew: float = 60.0,
+        dpop: bool = True,
     ) -> None: ...
 
     @overload
@@ -605,9 +851,17 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
         send_to: Sequence[str] = (),
         refresh_skew: float = 60.0,
         legacy: bool = False,
+        dpop: bool = True,
     ) -> None:
         super().__init__(
-            project, agent_id, key, resource=resource, send_to=send_to, refresh_skew=refresh_skew, legacy=legacy
+            project,
+            agent_id,
+            key,
+            resource=resource,
+            send_to=send_to,
+            refresh_skew=refresh_skew,
+            legacy=legacy,
+            dpop=dpop,
         )
         self.project = project
         self._tokens: SyncCache[_Minted] = SyncCache(project.clock, max_entries=32)
@@ -617,19 +871,57 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
     def _send(self, request: HttpRequest) -> HttpResponse:
         return self.project._transport.send(request)  # pyright: ignore[reportPrivateUsage]
 
+    def _presenter(self) -> Presenter | None:
+        """How this agent presents its own access token to a route that takes one in place of an assertion.
+
+        ``None`` for an agent that signs an assertion with its key; a workload-bound instance has none to sign.
+        """
+        return None
+
+    def _ciba_prepare(self) -> Callable[[], Flow[Any]] | None:
+        """Work to do before each CIBA poll (an instance renews its attestation); none for an agent key."""
+        return None
+
+    def _send_presented(self, request: HttpRequest, present: Presenter | None) -> HttpResponse:
+        """Send ``request``; when its DPoP-proved token needs the server's nonce, send it once more with it."""
+        response = self._send(request)
+        if present is not None and _dpop.learn_nonce(
+            request.url, response.status, response.header("WWW-Authenticate"), response.header(_dpop.NONCE_HEADER)
+        ):
+            response = self._send(request)
+        return response
+
     # --- its own token -------------------------------------------------------------------------------
 
     def _mint(self, resource: str | None) -> tuple[_Minted, float]:
         metadata = self.project.metadata()
         _check_agent_grant(metadata, self.key)
-        request = client_credentials_request(metadata.token_endpoint, self._auth, resource=resource)
+        key = self._proof_key(metadata, resource)
+        request = client_credentials_request(
+            metadata.token_endpoint, self._auth, resource=resource, dpop=self._signer(key)
+        )
         response = parse_token_response(self._send(request), "the token endpoint")
-        self._log.debug("minted a token for agent %s", self.agent_id)
-        return self._minted(response)
+        held = _dpop.bound_key(response, key)
+        self._log.debug("minted a %s token for agent %s", "DPoP-bound" if held else "Bearer", self.agent_id)
+        return self._minted(response, held)
 
     def _own(self, resource: str | None, force: bool) -> _Minted:
         chosen = self._resource(resource)
         return self._tokens.get(chosen or "", lambda: self._mint(chosen), refresh=force)
+
+    def _send_own(self, method: str, url: str, build: Callable[[Mapping[str, str]], HttpRequest]) -> HttpResponse:
+        """Call AuthFI's own endpoint with the token minted for AuthFI, proving it when it is bound.
+
+        A bound token sent as Bearer is refused, and so is one proved without the nonce the server asks for: that
+        refusal gets the one retry.
+        """
+        minted = self._tokens.get("", lambda: self._mint(None))
+        response = self._send(build(self._bearing(minted, method, url, self._project_ref.authfi_origins)))
+        if minted.key is not None and _dpop.learn_nonce(
+            url, response.status, response.header("WWW-Authenticate"), response.header("DPoP-Nonce")
+        ):
+            response = self._send(build(self._bearing(minted, method, url, self._project_ref.authfi_origins)))
+        return response
 
     def _authfi_bearer(self) -> str:
         """The token for AuthFI's own endpoints: minted for AuthFI, whatever the default resource is."""
@@ -652,6 +944,23 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
             )
             resource = resource or audience
         return self._own(resource, force).access_token.reveal()
+
+    def headers(self, method: str, url: str) -> dict[str, str]:
+        """The agent's credential to ``url``: ``Authorization: DPoP`` and a fresh proof when its token is bound."""
+        check_destination(url, self.send_to)  # before a token is minted for nowhere
+        return self._bearing(self._own(None, False), method, url)
+
+    def bound_key(self) -> _dpop.DPoPKey | None:
+        """The key the agent's token is bound to, or ``None`` for a Bearer token."""
+        return self._own(None, False).key
+
+    def retry_headers(
+        self, method: str, url: str, status: int, www_authenticate: str | None, nonce: str | None
+    ) -> dict[str, str] | None:
+        """The one retry a server nonce asks for."""
+        if self.bound_key() is not None and _dpop.learn_nonce(url, status, www_authenticate, nonce):
+            return self.headers(method, url)
+        return None
 
     def capabilities(self, *, resource: str | None = None) -> frozenset[str]:
         """The capability names granted to the agent, as its token carries them."""
@@ -680,6 +989,7 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
         """
         metadata = self.project.metadata()
         endpoint = _ciba_endpoint(metadata)
+        present = self._presenter()
         request = ciba_start_request(
             endpoint,
             self._auth,
@@ -688,8 +998,10 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
             binding_message=binding_message,
             scope=scope,
             expires_in=expires_in,
+            present=present,
         )
-        start = parse_ciba_start(self._send(request))
+        with self._explaining():
+            start = parse_ciba_start(self._send_presented(request, present))
         self._log.info("agent %s asked a person to approve acting for them", self.agent_id)
         return self._ciba_request(start, self._clock.monotonic())
 
@@ -747,6 +1059,7 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
         chosen = self._resource(resource)
         destinations = self._check_destination_args(chosen, send_to)
         metadata = self.project.metadata()
+        key = self._ciba_key(metadata, chosen)
         flow = ciba_poll_flow(
             metadata.token_endpoint,
             self._auth,
@@ -756,8 +1069,11 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
             request_deadline=request.deadline,
             now=self._clock.monotonic,
             resource=chosen,
+            dpop=self._signer(key),
+            prepare=self._ciba_prepare(),
         )
-        response = self.project._transport.run(flow)  # pyright: ignore[reportPrivateUsage]
+        with self._explaining():
+            response = self.project._transport.run(flow)  # pyright: ignore[reportPrivateUsage]
         self._log.info("agent %s now acts for a person (CIBA)", self.agent_id)
         return DelegatedToken(
             response=response,
@@ -768,6 +1084,8 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
             refresh_skew=self.refresh_skew,
             time=self._clock.time,
             project=self.project,
+            steps_of=self,
+            key=_dpop.bound_key(response, key),
         )
 
     def token_as_user(
@@ -809,8 +1127,9 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
         destinations = self._check_destination_args(chosen, send_to)
         metadata = self.project.metadata()
         _exchange_supported(metadata)
+        key = self._proof_key(metadata, chosen)
 
-        def mint() -> TokenResponse:
+        def mint() -> tuple[TokenResponse, _dpop.DPoPKey | None]:
             if isinstance(subject_token, Secret) and not _secret_alive(subject_token, self._clock.time()):
                 raise ConsentExpired("expired_token", "the person's own token has expired; they must sign in again")
             request = exchange_request(
@@ -819,11 +1138,15 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
                 actor_token=self._authfi_bearer(),
                 resource=chosen,
                 scope=scope,
+                dpop=self._signer(key),
             )
-            return parse_token_response(self._send(request), "the token endpoint")
+            response = parse_token_response(self._send(request), "the token endpoint")
+            return response, _dpop.bound_key(response, key)
 
+        first, held = mint()
         delegated = DelegatedToken(
-            response=mint(),
+            response=first,
+            key=held,
             via="exchange",
             agent_id=self.agent_id,
             destinations=destinations,
@@ -831,9 +1154,123 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
             refresh_skew=self.refresh_skew,
             time=self._clock.time,
             project=self.project,
+            steps_of=self,
         )
         self._log.info("agent %s now acts for a person (token exchange)", self.agent_id)
         return delegated
+
+    # --- tasks ---------------------------------------------------------------------------------------
+
+    def request_task(
+        self,
+        template: str,
+        *,
+        subject_token: TokenSource | Secret,
+        params: Mapping[str, Any] | None = None,
+        ttl_seconds: int | None = None,
+    ) -> Task | TaskPending:
+        """Ask for a task: a person's authority for one piece of work, bounded by a template of the project's.
+
+        ``subject_token`` is the person's token from an app linked to this agent (their session, a
+        :class:`~authfi.TokenSource`, or their access token as a :class:`~authfi.Secret`). The answer is
+        the :class:`~authfi.Task`, or a :class:`~authfi.TaskPending` when the person must approve first:
+        show them ``approval_url`` and wait with :meth:`await_task`. A task is one level deep: this is refused
+        inside one.
+        """
+        refuse_nested()
+        metadata = self.project.metadata()
+        key = self._task_key(metadata)
+        request = task_request(
+            metadata.token_endpoint,
+            subject_token=_subject_value(subject_token),
+            actor_assertion=self._task_actor(key),
+            template=template,
+            params=params,
+            ttl_seconds=ttl_seconds,
+            resource=None,
+            dpop=_dpop.signer(key, self._clock.time),
+            actor_token_type=self._task_actor_type,
+        )
+        started = parse_task_start(self._send(request))
+        if isinstance(started, TaskPending):
+            return self._pending_task(started)
+        task = Task(self, started, self._task_root(started, key), self._clock.time)
+        self._log.info("agent %s holds task %s", self.agent_id, task.mandate_id)
+        return task
+
+    def await_task(self, pending: TaskPending, *, timeout: float = 300.0, poll_interval: float | None = None) -> Task:
+        """Wait for the person's decision on a task, then return it.
+
+        As :meth:`await_user_token`: :class:`~authfi.ConsentDenied` when they refuse,
+        :class:`~authfi.ConsentExpired` when it ran out, :class:`~authfi.WaitTimeout` when ``timeout``
+        passes first (the request stays open, and waiting again continues it).
+        """
+        refuse_nested()
+        metadata = self.project.metadata()
+        key = self._task_key(metadata)
+        flow = ciba_poll_flow(
+            metadata.token_endpoint,
+            self._auth,
+            auth_req_id=pending.auth_req_id,
+            interval=_ciba_interval(pending.interval, poll_interval),
+            wait_deadline=self._clock.monotonic() + timeout,
+            request_deadline=math.inf,
+            now=self._clock.monotonic,
+            resource=None,
+            dpop=_dpop.signer(key, self._clock.time),
+        )
+        response = self.project._transport.run(flow)  # pyright: ignore[reportPrivateUsage]
+        task = Task(self, response, self._task_root(response, key), self._clock.time)
+        self._log.info("agent %s holds task %s", self.agent_id, task.mandate_id)
+        return task
+
+    def run_key_thumbprint(self) -> str:
+        """The thumbprint of this process's run key: what a sender hands a task over to (:meth:`Task.hand_over`).
+
+        The public half only. The key itself is made once in this process, stays in its memory, and is never
+        written, logged or sent.
+        """
+        return self._task_key(self.project.metadata()).thumbprint
+
+    def take_over(self, handover: Handover | str) -> Task:
+        """Hold a task another process handed over, under this process's run key.
+
+        ``handover`` is what the sender's :meth:`Task.hand_over` made, or the text of its ``to_wire()``. The
+        platform renews the task's root for this key on the sender's signed key move, and from then on refuses the
+        sender's root. A refusal is a :class:`~authfi.TakeOverRefused` (see its subclasses). A task is one level
+        deep: this is refused inside one.
+        """
+        refuse_nested()
+        handed = Handover.from_wire(handover) if isinstance(handover, str) else handover
+        metadata = self.project.metadata()
+        key = self._task_key(metadata)
+        request = self._take_over_request(handed, key, metadata.token_endpoint)
+        response = parse_take_over(self._send(request))
+        return Task(self, response, self._taken_over(handed, response, key), self._clock.time)
+
+    def task(
+        self,
+        template: str,
+        *,
+        subject_token: TokenSource | Secret,
+        params: Mapping[str, Any] | None = None,
+        ttl_seconds: int | None = None,
+        timeout: float = 300.0,
+    ) -> Task:
+        """A task, waiting for the person's approval when it needs one. Use it as ``with agent.task(...) as task:``.
+
+        The task is a credential: give it to an adapter in place of the agent (``LangGraphIntegration(task)``),
+        or take ``task.gateway()``. Leaving the ``with`` forgets it.
+        """
+        started = self.request_task(template, subject_token=subject_token, params=params, ttl_seconds=ttl_seconds)
+        if isinstance(started, TaskPending):
+            return self.await_task(started, timeout=timeout)
+        return started
+
+    @property
+    def cloud(self) -> CloudAccess:
+        """Short-lived cloud credentials through the gateway: ``agent.cloud.credentials(account, role)``."""
+        return self._gateway.cloud
 
     # --- the gateways --------------------------------------------------------------------------------
 
@@ -860,10 +1297,15 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
         This is AuthFI's own action gate, named after the IETF Transaction Tokens draft without
         following it.
         """
-        request = transaction_token_request(
-            self.project.resolve_api_origin(), self._authfi_bearer(), action=action, resource=resource, context=context
+        url = transaction_token_url(self.project.resolve_api_origin())
+        response = self._send_own(
+            "POST",
+            url,
+            lambda credential: transaction_token_request(
+                url, credential, action=action, resource=resource, context=context
+            ),
         )
-        token, txn, expires_in = parse_transaction_token(self._send(request))
+        token, txn, expires_in = parse_transaction_token(response)
         expires_at = datetime.fromtimestamp(self._clock.time() + expires_in, UTC)
         return TransactionToken(token, txn, action, resource, dict(context or {}), expires_at)
 
@@ -917,16 +1359,19 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
         endpoint = self._agent_endpoints().request_approval
         if endpoint is None:
             raise NotSupportedError("agent_approval", "This AuthFI project does not offer approvals to agents.")
+        present = self._presenter()
         request = approval_request(
             endpoint,
             agent_id=self.agent_id,
-            sign=self._assertion,
+            sign=None if present is not None else self._assertion,
             audience=self.project.issuer,
             action=action,
             context=context,
             expires_in=expires_in,
+            present=present,
         )
-        approval = Approval.of(parse_approval(self._send(request), reading=False))
+        with self._explaining():
+            approval = Approval.of(parse_approval(self._send_presented(request, present), reading=False))
         self._log.info("agent %s asked for approval %s", self.agent_id, approval.approval_id)
         return approval
 
@@ -937,7 +1382,8 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
             raise NotSupportedError(
                 "agent_approval_status", "This AuthFI project does not offer approval status to agents."
             )
-        response = self._send(read_approval_request(template, approval_id, self._authfi_bearer()))
+        url = approval_url(template, approval_id)
+        response = self._send_own("GET", url, lambda credential: read_approval_request(url, credential))
         return Approval.of(parse_approval(response, reading=True))
 
     def wait_for_approval(
@@ -960,7 +1406,7 @@ class AgentAuth(LegacyAgentMixin, _AgentBase, TokenSource):
             self._clock.sleep(poll_interval)
 
 
-class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
+class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
     """An AI agent, for asyncio code. Make it with :meth:`authfi.AsyncAuthFI.agent`. See :class:`AgentAuth`."""
 
     def __init__(
@@ -971,8 +1417,9 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
         *,
         resource: str | None = None,
         refresh_skew: float = 60.0,
+        dpop: bool = True,
     ) -> None:
-        super().__init__(project, agent_id, key, resource=resource, send_to=(), refresh_skew=refresh_skew)
+        super().__init__(project, agent_id, key, resource=resource, send_to=(), refresh_skew=refresh_skew, dpop=dpop)
         self.project = project
         self._tokens: AsyncCache[_Minted] = AsyncCache(project.clock, max_entries=32)
         self._endpoints: AsyncCache[AgentEndpoints] = AsyncCache(project.clock, max_entries=1)
@@ -981,17 +1428,48 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
     async def _send(self, request: HttpRequest) -> HttpResponse:
         return await self.project._transport.send(request)  # pyright: ignore[reportPrivateUsage]
 
+    async def _presenter(self) -> Presenter | None:
+        """See :meth:`AgentAuth._presenter`."""
+        return None
+
+    async def _ciba_prepare(self) -> Callable[[], Flow[Any]] | None:
+        """See :meth:`AgentAuth._ciba_prepare`."""
+        return None
+
+    async def _send_presented(self, request: HttpRequest, present: Presenter | None) -> HttpResponse:
+        """See :meth:`AgentAuth._send_presented`."""
+        response = await self._send(request)
+        if present is not None and _dpop.learn_nonce(
+            request.url, response.status, response.header("WWW-Authenticate"), response.header(_dpop.NONCE_HEADER)
+        ):
+            response = await self._send(request)
+        return response
+
     async def _mint(self, resource: str | None) -> tuple[_Minted, float]:
         metadata = await self.project.metadata()
         _check_agent_grant(metadata, self.key)
-        request = client_credentials_request(metadata.token_endpoint, self._auth, resource=resource)
+        key = self._proof_key(metadata, resource)
+        request = client_credentials_request(
+            metadata.token_endpoint, self._auth, resource=resource, dpop=self._signer(key)
+        )
         response = parse_token_response(await self._send(request), "the token endpoint")
-        self._log.debug("minted a token for agent %s", self.agent_id)
-        return self._minted(response)
+        held = _dpop.bound_key(response, key)
+        self._log.debug("minted a %s token for agent %s", "DPoP-bound" if held else "Bearer", self.agent_id)
+        return self._minted(response, held)
 
     async def _own(self, resource: str | None, force: bool) -> _Minted:
         chosen = self._resource(resource)
         return await self._tokens.get(chosen or "", lambda: self._mint(chosen), refresh=force)
+
+    async def _send_own(self, method: str, url: str, build: Callable[[Mapping[str, str]], HttpRequest]) -> HttpResponse:
+        """See :meth:`AgentAuth._send_own`."""
+        minted = await self._tokens.get("", lambda: self._mint(None))
+        response = await self._send(build(self._bearing(minted, method, url, self._project_ref.authfi_origins)))
+        if minted.key is not None and _dpop.learn_nonce(
+            url, response.status, response.header("WWW-Authenticate"), response.header("DPoP-Nonce")
+        ):
+            response = await self._send(build(self._bearing(minted, method, url, self._project_ref.authfi_origins)))
+        return response
 
     async def _authfi_bearer(self) -> str:
         """See :meth:`AgentAuth._authfi_bearer`."""
@@ -1000,6 +1478,23 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
     async def token(self, *, resource: str | None = None, force: bool = False) -> str:
         """See :meth:`AgentAuth.token`."""
         return (await self._own(resource, force)).access_token.reveal()
+
+    async def headers(self, method: str, url: str) -> dict[str, str]:
+        """See :meth:`AgentAuth.headers`."""
+        check_destination(url, self.send_to)  # before a token is minted for nowhere
+        return self._bearing(await self._own(None, False), method, url)
+
+    def bound_key(self) -> _dpop.DPoPKey | None:
+        """The key of the headers last made, or ``None`` for a Bearer token."""
+        return self._last_key
+
+    async def retry_headers(
+        self, method: str, url: str, status: int, www_authenticate: str | None, nonce: str | None
+    ) -> dict[str, str] | None:
+        """The one retry a server nonce asks for."""
+        if self.bound_key() is not None and _dpop.learn_nonce(url, status, www_authenticate, nonce):
+            return await self.headers(method, url)
+        return None
 
     async def capabilities(self, *, resource: str | None = None) -> frozenset[str]:
         """See :meth:`AgentAuth.capabilities`."""
@@ -1022,6 +1517,7 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
         """See :meth:`AgentAuth.request_user_token`."""
         metadata = await self.project.metadata()
         endpoint = _ciba_endpoint(metadata)
+        present = await self._presenter()
         request = ciba_start_request(
             endpoint,
             self._auth,
@@ -1030,8 +1526,10 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
             binding_message=binding_message,
             scope=scope,
             expires_in=expires_in,
+            present=present,
         )
-        start = parse_ciba_start(await self._send(request))
+        with self._explaining():
+            start = parse_ciba_start(await self._send_presented(request, present))
         self._log.info("agent %s asked a person to approve acting for them", self.agent_id)
         return self._ciba_request(start, self._clock.monotonic())
 
@@ -1048,6 +1546,7 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
         chosen = self._resource(resource)
         destinations = self._check_destination_args(chosen, send_to)
         metadata = await self.project.metadata()
+        key = self._ciba_key(metadata, chosen)
         flow = ciba_poll_flow(
             metadata.token_endpoint,
             self._auth,
@@ -1057,8 +1556,11 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
             request_deadline=request.deadline,
             now=self._clock.monotonic,
             resource=chosen,
+            dpop=self._signer(key),
+            prepare=await self._ciba_prepare(),
         )
-        response = await self.project._transport.run(flow)  # pyright: ignore[reportPrivateUsage]
+        with self._explaining():
+            response = await self.project._transport.run(flow)  # pyright: ignore[reportPrivateUsage]
         self._log.info("agent %s now acts for a person (CIBA)", self.agent_id)
         return AsyncDelegatedToken(
             response=response,
@@ -1069,6 +1571,8 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
             refresh_skew=self.refresh_skew,
             time=self._clock.time,
             project=self.project,
+            steps_of=self,
+            key=_dpop.bound_key(response, key),
         )
 
     async def token_as_user(
@@ -1104,8 +1608,9 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
         destinations = self._check_destination_args(chosen, send_to)
         metadata = await self.project.metadata()
         _exchange_supported(metadata)
+        key = self._proof_key(metadata, chosen)
 
-        async def mint() -> TokenResponse:
+        async def mint() -> tuple[TokenResponse, _dpop.DPoPKey | None]:
             if isinstance(subject_token, Secret):
                 if not _secret_alive(subject_token, self._clock.time()):
                     raise ConsentExpired("expired_token", "the person's own token has expired; they must sign in again")
@@ -1120,11 +1625,15 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
                 actor_token=await self._authfi_bearer(),
                 resource=chosen,
                 scope=scope,
+                dpop=self._signer(key),
             )
-            return parse_token_response(await self._send(request), "the token endpoint")
+            response = parse_token_response(await self._send(request), "the token endpoint")
+            return response, _dpop.bound_key(response, key)
 
+        first, held = await mint()
         delegated = AsyncDelegatedToken(
-            response=await mint(),
+            response=first,
+            key=held,
             via="exchange",
             agent_id=self.agent_id,
             destinations=destinations,
@@ -1132,9 +1641,119 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
             refresh_skew=self.refresh_skew,
             time=self._clock.time,
             project=self.project,
+            steps_of=self,
         )
         self._log.info("agent %s now acts for a person (token exchange)", self.agent_id)
         return delegated
+
+    # --- tasks ---------------------------------------------------------------------------------------
+
+    async def _task_actor_for(self, key: _dpop.DPoPKey) -> Callable[[str], str]:
+        """The actor of a task's start, made where a credential has to be awaited first."""
+        return self._task_actor(key)
+
+    async def request_task(
+        self,
+        template: str,
+        *,
+        subject_token: AsyncTokenSource | Secret,
+        params: Mapping[str, Any] | None = None,
+        ttl_seconds: int | None = None,
+    ) -> AsyncTask | TaskPending:
+        """Ask for a task: a person's authority for one piece of work, bounded by a template of the project's.
+
+        ``subject_token`` is the person's token from an app linked to this agent (their session, a
+        :class:`~authfi.TokenSource`, or their access token as a :class:`~authfi.Secret`). The answer is
+        the :class:`~authfi.AsyncTask`, or a :class:`~authfi.TaskPending` when the person must approve first:
+        show them ``approval_url`` and wait with :meth:`await_task`. A task is one level deep: this is refused
+        inside one.
+        """
+        refuse_nested()
+        metadata = await self.project.metadata()
+        key = self._task_key(metadata)
+        request = task_request(
+            metadata.token_endpoint,
+            subject_token=await _async_subject_value(subject_token),
+            actor_assertion=await self._task_actor_for(key),
+            template=template,
+            params=params,
+            ttl_seconds=ttl_seconds,
+            resource=None,
+            dpop=_dpop.signer(key, self._clock.time),
+            actor_token_type=self._task_actor_type,
+        )
+        started = parse_task_start(await self._send(request))
+        if isinstance(started, TaskPending):
+            return self._pending_task(started)
+        task = AsyncTask(self, started, self._task_root(started, key), self._clock.time)
+        self._log.info("agent %s holds task %s", self.agent_id, task.mandate_id)
+        return task
+
+    async def await_task(
+        self, pending: TaskPending, *, timeout: float = 300.0, poll_interval: float | None = None
+    ) -> AsyncTask:
+        """Wait for the person's decision on a task, then return it.
+
+        As :meth:`await_user_token`: :class:`~authfi.ConsentDenied` when they refuse,
+        :class:`~authfi.ConsentExpired` when it ran out, :class:`~authfi.WaitTimeout` when ``timeout``
+        passes first (the request stays open, and waiting again continues it).
+        """
+        refuse_nested()
+        metadata = await self.project.metadata()
+        key = self._task_key(metadata)
+        flow = ciba_poll_flow(
+            metadata.token_endpoint,
+            self._auth,
+            auth_req_id=pending.auth_req_id,
+            interval=_ciba_interval(pending.interval, poll_interval),
+            wait_deadline=self._clock.monotonic() + timeout,
+            request_deadline=math.inf,
+            now=self._clock.monotonic,
+            resource=None,
+            dpop=_dpop.signer(key, self._clock.time),
+        )
+        response = await self.project._transport.run(flow)  # pyright: ignore[reportPrivateUsage]
+        task = AsyncTask(self, response, self._task_root(response, key), self._clock.time)
+        self._log.info("agent %s holds task %s", self.agent_id, task.mandate_id)
+        return task
+
+    async def run_key_thumbprint(self) -> str:
+        """See :meth:`AgentAuth.run_key_thumbprint`."""
+        return self._task_key(await self.project.metadata()).thumbprint
+
+    async def take_over(self, handover: Handover | str) -> AsyncTask:
+        """See :meth:`AgentAuth.take_over`."""
+        refuse_nested()
+        handed = Handover.from_wire(handover) if isinstance(handover, str) else handover
+        metadata = await self.project.metadata()
+        key = self._task_key(metadata)
+        request = self._take_over_request(handed, key, metadata.token_endpoint)
+        response = parse_take_over(await self._send(request))
+        return AsyncTask(self, response, self._taken_over(handed, response, key), self._clock.time)
+
+    async def task(
+        self,
+        template: str,
+        *,
+        subject_token: AsyncTokenSource | Secret,
+        params: Mapping[str, Any] | None = None,
+        ttl_seconds: int | None = None,
+        timeout: float = 300.0,
+    ) -> AsyncTask:
+        """A task, waiting for the person's approval when it needs one. Use it as ``with agent.task(...) as task:``.
+
+        The task is a credential: give it to an adapter in place of the agent (``LangGraphIntegration(task)``),
+        or take ``task.gateway()``. Leaving the ``with`` forgets it.
+        """
+        started = await self.request_task(template, subject_token=subject_token, params=params, ttl_seconds=ttl_seconds)
+        if isinstance(started, TaskPending):
+            return await self.await_task(started, timeout=timeout)
+        return started
+
+    @property
+    def cloud(self) -> AsyncCloudAccess:
+        """Short-lived cloud credentials through the gateway: ``agent.cloud.credentials(account, role)``."""
+        return self._gateway.cloud
 
     def gateway(self) -> AsyncGateway:
         """See :meth:`AgentAuth.gateway`."""
@@ -1148,14 +1767,15 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
         context: Mapping[str, Any] | None = None,
     ) -> TransactionToken:
         """See :meth:`AgentAuth.transaction_token`."""
-        request = transaction_token_request(
-            await self.project.resolve_api_origin(),
-            await self._authfi_bearer(),
-            action=action,
-            resource=resource,
-            context=context,
+        url = transaction_token_url(await self.project.resolve_api_origin())
+        response = await self._send_own(
+            "POST",
+            url,
+            lambda credential: transaction_token_request(
+                url, credential, action=action, resource=resource, context=context
+            ),
         )
-        token, txn, expires_in = parse_transaction_token(await self._send(request))
+        token, txn, expires_in = parse_transaction_token(response)
         expires_at = datetime.fromtimestamp(self._clock.time() + expires_in, UTC)
         return TransactionToken(token, txn, action, resource, dict(context or {}), expires_at)
 
@@ -1207,16 +1827,19 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
         endpoint = (await self._agent_endpoints()).request_approval
         if endpoint is None:
             raise NotSupportedError("agent_approval", "This AuthFI project does not offer approvals to agents.")
+        present = await self._presenter()
         request = approval_request(
             endpoint,
             agent_id=self.agent_id,
-            sign=self._assertion,
+            sign=None if present is not None else self._assertion,
             audience=self.project.issuer,
             action=action,
             context=context,
             expires_in=expires_in,
+            present=present,
         )
-        approval = Approval.of(parse_approval(await self._send(request), reading=False))
+        with self._explaining():
+            approval = Approval.of(parse_approval(await self._send_presented(request, present), reading=False))
         self._log.info("agent %s asked for approval %s", self.agent_id, approval.approval_id)
         return approval
 
@@ -1227,7 +1850,8 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
             raise NotSupportedError(
                 "agent_approval_status", "This AuthFI project does not offer approval status to agents."
             )
-        response = await self._send(read_approval_request(template, approval_id, await self._authfi_bearer()))
+        url = approval_url(template, approval_id)
+        response = await self._send_own("GET", url, lambda credential: read_approval_request(url, credential))
         return Approval.of(parse_approval(response, reading=True))
 
     async def wait_for_approval(
@@ -1248,12 +1872,13 @@ class AsyncAgentAuth(_AgentBase, AsyncTokenSource):
 class _AsyncAgentResource(AsyncTokenSource):
     """See :class:`_AgentResource`."""
 
-    __slots__ = ("_agent", "_destinations", "_resource")
+    __slots__ = ("__weakref__", "_agent", "_destinations", "_resource")
 
     def __init__(self, agent: AsyncAgentAuth, resource: str, destinations: Destinations) -> None:
         self._agent = agent
         self._resource = resource
         self._destinations = destinations
+        link_step_owner(self, agent)
 
     @property
     def send_to(self) -> tuple[str, ...]:
@@ -1263,6 +1888,20 @@ class _AsyncAgentResource(AsyncTokenSource):
     async def token(self, *, force: bool = False) -> str:
         """The agent's token for this resource."""
         return await self._agent.token(resource=self._resource, force=force)
+
+    async def headers(self, method: str, url: str) -> dict[str, str]:
+        """See :meth:`_AgentResource.headers`."""
+        check_destination(url, self.send_to)
+        minted = await self._agent._own(self._resource, False)  # pyright: ignore[reportPrivateUsage]
+        return self._agent._bearing(minted, method, url, self.send_to)  # pyright: ignore[reportPrivateUsage]
+
+    async def retry_headers(
+        self, method: str, url: str, status: int, www_authenticate: str | None, nonce: str | None
+    ) -> dict[str, str] | None:
+        """The one retry a server nonce asks for."""
+        if _dpop.learn_nonce(url, status, www_authenticate, nonce):
+            return await self.headers(method, url)
+        return None
 
     def __repr__(self) -> str:
         return f"AsyncAgentAuth.for_resource({self._resource!r})"

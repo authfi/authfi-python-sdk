@@ -14,15 +14,114 @@ Any credential works: the agent itself (`af.agent(...)`), or a token it holds fo
 asyncio objects. Every adapter built on the same agent shares the agent's one gateway
 (`agent.gateway()`) and its HTTP client, so making adapters does not make connections.
 
-Each extra pins the framework versions the adapter is tested with. Where a framework has no public
-setting for its HTTP client, the adapter checks the one it uses when it is imported, and raises
-`IntegrationError` naming the tested range rather than send a call without the token.
+Every adapter proves the key the agent's token is bound to (DPoP) on each call, and answers the server's
+nonce, with nothing to write.
+
+A task (`agent.task(...)`, see [agents](agents.md#tasks-authority-for-one-piece-of-work)) is a credential too,
+and an adapter takes it in the agent's place: `LangGraphIntegration(task)`, `OpenAIAgentsIntegration(task)`,
+`ADKIntegration(task)`. The gateway then holds every tool and model call to the task, and a refusal reaches the
+model with what it can still do. Nothing swaps the agent's token for the task's behind your back: a framework may
+keep a session open from before the task, and a call through it would go with the agent's wider token.
+`ClaudeAgentIntegration` does not take a task: Claude Code makes its own model calls through a proxy that sends the
+agent's credential, not the task's, so they could not be held to it.
+
+Each extra covers the framework's major version and is tested at its lowest and newest release. Where a
+framework has no public setting for its HTTP client, the adapter checks the one it uses when it is imported,
+and raises `IntegrationError` naming the tested version rather than send a call without the token. LangSmith is
+never installed by an extra: when it is present, `configure_tracing()` hides content from it; when it is not,
+there is nothing to hide and `configure_tracing()` returns nothing.
+
+## One line: `connect()`
+
+`authfi.connect()` reads the environment and returns the credential, ready to build any of the integrations below:
+
+```python
+import authfi
+
+af = authfi.connect()                    # blocking code: LangChain
+chain = af.langchain()
+
+af = authfi.connect_async()              # asyncio: LangGraph, OpenAI Agents, Claude Agent SDK, ADK
+graph = af.langgraph()
+```
+
+It reads `AUTHFI_ISSUER`, then `AUTHFI_AGENT_ID` with `AUTHFI_AGENT_KEY_FILE` (an agent, and the default
+when both are set) or `AUTHFI_CLIENT_ID` with `AUTHFI_CLIENT_SECRET` (a machine client; its token is for
+`<issuer>/mcp`, or `AUTHFI_CLIENT_RESOURCE`). A missing variable is a `ConfigurationError` that names it.
+A new agent has no approved configuration version yet. While a person has an observation window open for it in
+the console, `AUTHFI_CONFIG_OBSERVE=1` (or `authfi.connect(observe=True)`) signs its instance in naming no version,
+so what it does can be observed and a version approved from it. Without a window the platform refuses it, and the
+error says to ask a person to open one or to set `AUTHFI_CONFIG_VERSION` and `AUTHFI_CONFIG_DIGEST`. Nothing runs
+unapproved by omission: an instance that names no version and does not ask to be observed is refused before
+anything is sent.
+
+`connect()` builds the same objects as `AuthFI.from_env().agent_from_env()` and
+`.client_credentials_from_env()`; they are the way to pass your own options. Close the project when you are
+done: `af.project.close()` (`await af.project.aclose()` for asyncio).
+
+`af.langchain()`, `.langgraph()`, `.openai_agents()`, `.claude_agent()` and `.adk()` build the integration
+for this credential and take its options (`project=`, `wait_for_decision=` and so on). A machine client's
+gateway calls are labelled `client-credentials` in the `User-Agent`, so the console tells them from an
+agent's.
+
+### The run
+
+Each credential has a run id, `af.run_id` (`run-` and 24 hex digits, or the one you give:
+`connect(run_id="nightly-2026-10-29")`; `af.start_run()` begins another). Every gateway call carries
+`X-Request-Id: <run id>.<n>`, every exported step carries `authfi.run_id`, and the integrations name it in the
+metadata of the framework's own runs (`authfi_run_id`). The gateway also decides a run of its own from the
+token and answers it in `AuthFI-Run-Id`.
+
+### Steps to AuthFI
+
+```bash
+pip install "authfi[otel]"
+```
+
+One call per integration sends the agent's steps (which agent ran, which tool, which model call, how long, how
+it ended) to `<issuer origin>/otlp/v1/traces`, over OTLP/HTTP protobuf:
+
+```python
+af.langgraph().export_steps()            # also .langchain(), .openai_agents(), .adk()
+options = await af.claude_agent().options(model="claude-haiku-5-5", export_steps=True)
+```
+
+- The token is the credential's current one, read on every export: a token that is renewed is never stale.
+- Content is off by default: prompts, answers and tool arguments and results are removed before sending
+  (`capture_content=True` is the tenant's decision), and AuthFI drops them again on receipt.
+- Spans carry `authfi.agent_id` (`authfi.client_id` for a machine client) and `authfi.run_id`. AuthFI keeps
+  each span as the token's agent's, whatever the payload says. A gateway call (a tool call, a model call, a cloud
+  credential request) carries the `traceparent` of the step executing when it is made: the trace id and span id
+  of that step as it is exported, so the gateway's record of the call names the step that made it. With no step
+  executing, or when steps are not exported, the value is fresh with the sampled flag off.
+  OpenAI Agents: the call is the `chat` or `execute_tool` span the SDK's span became. ADK: the active
+  OpenTelemetry span. LangChain and LangGraph: the run's span; its span id is the last eight bytes of the run's
+  UUID, set when the run starts, because LangSmith otherwise makes the span after the call (a root run also does
+  not join an OpenTelemetry span that was current when it started). Claude Agent SDK: a model request carries
+  the span Claude Code exports for it (`CLAUDE_CODE_PROPAGATE_TRACEPARENT`, set with `export_steps`), and a tool
+  call carries the span of the model request that asked for it.
+- LangChain and LangGraph: LangChain's tracing (LangSmith's client) is switched to OpenTelemetry, so runs go to
+  AuthFI and not to LangSmith. OpenAI Agents: the SDK's trace becomes GenAI spans (`invoke_agent`,
+  `execute_tool`, `chat`), replacing the SDK's default exporter as `configure_tracing()` does. ADK: its own
+  spans, on the global OpenTelemetry provider. Claude Agent SDK: Claude Code's own trace export (a Claude Code
+  beta feature) pointed at AuthFI, with the headers from `python -m authfi headers`, and its spans carry the
+  run the gateway counts the process's calls on.
+- **The agent behind a step.** The steps name their agents in the OpenTelemetry GenAI standard: an agent is an
+  `invoke_agent` span (or any span) with `gen_ai.agent.name`, and the agent behind a step, or a gateway call, is the
+  nearest `gen_ai.agent.name` at or above it. Each framework's own notion of an agent is translated, never guessed:
+  OpenAI Agents, the `Agent`; ADK and Vercel AI, their own spans; LangGraph, the compiled graph; Claude Agent SDK,
+  Claude Code's main loop and each sub-agent (see the two sections below).
+- For any other OpenTelemetry-instrumented code, `authfi.otel.register(af)` adds the exporter to the SDK
+  provider (or makes one); `authfi.otel.exporter(af)` is the exporter alone, for your own processor.
 
 ## LangChain
 
 ```bash
-pip install "authfi[langchain] @ git+https://github.com/authfi/authfi-python-sdk@main"
+pip install "authfi[langchain-anthropic]"
 ```
+
+`authfi[langchain]` installs only `langchain-core`: `LangChainIntegration.gateway` is the credential for any chat
+model that takes an HTTP client. `chat_model()` makes a Claude model, which needs the `langchain-anthropic` extra.
 
 ```python
 from authfi import AuthFI
@@ -49,7 +148,7 @@ that client's settings in `client_kwargs`.
 ## LangGraph
 
 ```bash
-pip install "authfi[langgraph] @ git+https://github.com/authfi/authfi-python-sdk@main"
+pip install "authfi[langgraph]"
 ```
 
 MCP tools run on asyncio, so the integration takes an asyncio credential.
@@ -72,6 +171,14 @@ while "__interrupt__" in state:
     # ... the person decides in AuthFI, then:
     state = await graph.ainvoke(Command(resume=True), config)
 ```
+
+**Agents.** A LangGraph agent is a compiled graph, and `export_steps()` makes the run of each graph an agent step:
+`gen_ai.operation.name=invoke_agent` and `gen_ai.agent.name=<the name LangGraph gave the run>`, which is the graph's
+`name` (`agent_graph(..., name="support")`, `StateGraph.compile(name=...)`, `create_react_agent(name=...)`). A graph
+given no name is still an agent and is named `LangGraph`, LangGraph's default; give each graph of a team its own
+name, or their calls read alike. A sub-agent is a graph run inside a node or a tool of another graph, its own agent
+step, so a call made inside it names the sub-agent and the parent's own calls name the parent. A graph run is told
+apart from its nodes by LangGraph's `langgraph_checkpoint_ns`, never by the name of a tool.
 
 **Tools.** `tools()` lists the gateway's MCP tools under the gateway's names (`<server>__<tool>`).
 Every call carries the agent's current token, an `X-Request-Id` and a `traceparent`. A tool the
@@ -110,7 +217,7 @@ token is renewed from the agent's key.
 ## OpenAI Agents SDK
 
 ```bash
-pip install "authfi[openai-agents] @ git+https://github.com/authfi/authfi-python-sdk@main"
+pip install "authfi[openai-agents]"
 ```
 
 ```python
@@ -175,7 +282,7 @@ the run. The approval id never reaches the model.
 ## Claude Agent SDK
 
 ```bash
-pip install "authfi[claude-agent] @ git+https://github.com/authfi/authfi-python-sdk@main"
+pip install "authfi[claude-agent]"
 ```
 
 ```python
@@ -195,15 +302,72 @@ async with ClaudeSDKClient(options) as client:
         ...
 ```
 
-**The model.** Claude Code runs `python -m authfi token` as its `apiKeyHelper` and calls the AI
-gateway with that token, running it again every four minutes. The helper signs as the agent with
-the agent's key file, so the agent's key must be loaded from a file (`AgentKey.from_file` or
-`AUTHFI_AGENT_KEY_FILE`). Claude Code's options and environment hold the file's path, never the key
-or a token. The options refuse an `env` (or `settings["env"]`) that would turn the token elsewhere or
+**The model.** Claude Code cannot hold the agent's key or sign a proof, so its model calls go to a proxy
+in your process, on the loopback interface (`ANTHROPIC_BASE_URL` is its address, with a secret made for the
+run). The proxy sends each call to the AI gateway with your process's credential: bound to the key, with a proof
+on every request, and the call's `X-Request-Id`. The model calls and the tools are therefore one run of the
+key (`gateway_run_id`), and the gateway admits them while its model proof check (`MCP_MODEL_PROOF_CHECK`) is
+enforced. The proxy forwards exactly one request, `POST /v1/messages` (the Anthropic Messages API, which is all
+Claude Code calls), to `<issuer>/mcp/v1/messages`. Every other method and path answers 404 and is never sent on:
+not the other model routes, not `/mcp`, not `/v1/cloud/credentials`. That matters because the proxy's address
+(it holds a secret made for the run) is in the environment of every tool Claude Code runs. The proxy drops whatever
+credential Claude Code sends, and passes its `User-Agent` on, so the call's client in the call tape is Claude
+Code's. Claude Code is given a placeholder key (`echo authfi-loopback` is its `apiKeyHelper`), which is no
+credential. A connection that sends no request is closed after 2 seconds, at most 16 such connections are
+held, and a new one takes the place of the oldest, so a process that opens many cannot use up the file descriptors
+of yours or keep Claude Code out.
+`AsyncAuthFI.aclose()` stops the proxy, as does `claude.aclose()`. Claude Code's options and environment hold
+no key or token. The options refuse an `env` (or `settings["env"]`) that would turn the token elsewhere or
 switch content on: `ANTHROPIC_BASE_URL`, every `AUTHFI_*` and `OTEL_LOG_*` name, the other variables
 the integration sets, and `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`. Claude Code starts with this
 process's environment as well, so the options blank those two (and `AUTHFI_AGENT_PRIVATE_KEY`) in
 the environment they give it, and log that they were set here.
+
+**What the model is offered, and what Claude Code sends.** `options()` sets two defaults so that one agent sends the same
+configuration on every run, which is what an approved configuration is checked against. Both are the owner's to change.
+
+- *No billing line.* Claude Code starts its system text with `x-anthropic-billing-header: cc_version=...;`, and the three
+  hex digits at the end change with the first user message, so two runs of the same agent differ. The options set
+  `CLAUDE_CODE_ATTRIBUTION_HEADER=0` in Claude Code's environment, which leaves that part out. To send it, give
+  `env={"CLAUDE_CODE_ATTRIBUTION_HEADER": "1"}`.
+- *Only the AuthFI tools and the sub-agent tool.* The options set `tools=["Agent"]`, so the model is offered the
+  agent's AuthFI tools (`mcp__authfi__...`) and Claude Code's sub-agent tool, `Agent`, and none of the other
+  built-ins (Bash, Write, WebFetch and the rest). Without it Claude Code offers all of them, and
+  `can_use_tool` could only refuse them after the model had asked. To change the set, pass `tools=` to
+  `options()`: a list of Claude Code tool names (`["Agent", "Read"]`), `[]` for none, `{"type": "preset", "preset":
+  "claude_code"}` or `None` for Claude Code's own full set. `allowed_tools` does not change what is offered; it only
+  says which offered tools run without a prompt.
+
+`Agent` starts a sub-agent without asking `can_use_tool` (Claude Code does not ask for it), so the model can start sub-agents
+whenever it is offered. A sub-agent has the tools it is offered, here the AuthFI tools and `Agent`, so what it can do is what the
+gateway allows the agent. Define named sub-agents with `agents=`; pass `tools=[]` to offer no sub-agent tool. Any other tool you
+offer goes through `can_use_tool`, which refuses it unless you give one that decides it.
+
+**The steps.** With `export_steps=True`, Claude Code exports a span batch every second (`OTEL_TRACES_EXPORT_INTERVAL`,
+which the options own) and keeps the headers from `python -m authfi headers` for four minutes. Claude Code's
+default is to export every five seconds and to run the helper at the first export, which for a short run is at
+shutdown, when Claude Code gives its exporter under two seconds in all: a helper that takes about a second then
+leaves no time for the export, and the run's steps are never sent. The helper needs the agent's key file
+(`AgentKey.from_file` or `AUTHFI_AGENT_KEY_FILE`); its Bearer token cannot carry the key's proof, so the options
+name the gateway's run for the trace (`authfi.run_id`), which the gateway told the integration when it first listed
+the tools.
+
+**The agents.** Claude Code's trace names no agent, so the options have it export through the proxy, which says
+`gen_ai.agent.name` on each span as it passes (needs `authfi[otel]`; without it the trace goes to AuthFI unchanged and a
+warning says so). A sub-agent's spans, which Claude Code marks with its `agent_id`, say the sub-agent's type: its name in
+`agents=`, which the `SubagentStart` hook (and the tool hooks) report. Every other span says the main loop's name,
+`agent_name=` in `options()`, else `claude_code`, Claude Code's own name for it. A sub-agent whose start was not seen
+is named by its agent id, never by its parent's name. A span that already names its agent keeps it, whatever the type of
+its value. Nothing else in the export is changed; the proxy sends on Claude Code's `Authorization`, `DPoP`, `User-Agent`,
+`traceparent` and `Content-Type`, and nothing else of its headers.
+
+An export is bounded before it is built: 4 MB as it arrives, 16 MB decompressed, 4096 spans, and 262144 fields in all
+(of resources, scopes, spans, events, links, attributes and the values inside them, nested up to 32 deep), counted by
+walking the wire format before any message is made; the rewrite runs on a
+worker thread, one export at a time, so it never holds up your hooks, `can_use_tool` or token renewal. An export over a
+cap (413), malformed or cut short (400), or in an encoding other than gzip or deflate (415) is answered with that status
+and **not sent on**: unnamed, a sub-agent's spans would read as the main loop's. A failure of the rewrite is a 500, the only one
+of these an exporter may retry. Each kind of refusal is logged once a minute.
 
 **The tools.** The gateway's tools are served to Claude Code by an MCP server in your process
 (`mcp_server()`), which calls the gateway with the current token on every request. In Claude Code
@@ -246,7 +410,7 @@ accepted (`NotSupportedError`), as Claude Code could only receive it as a fixed 
 ## Google ADK
 
 ```bash
-pip install "authfi[adk] @ git+https://github.com/authfi/authfi-python-sdk@main"
+pip install "authfi[adk]"
 ```
 
 ```python
@@ -281,7 +445,7 @@ gateway marks `never_allowed` is left out (`include_never_allowed=True` keeps it
 is cached for a minute. ADK replaces an MCP connection's HTTP client with a Google mTLS client when
 it finds Google credentials, which would send no AuthFI token; that is turned off for this toolset
 only. The integration checks, when the toolset is made, that the ADK it reaches into is the one it
-is tested with (`google-adk` 2.12, pinned by the extra), and raises `IntegrationError` otherwise.
+is tested with (`google-adk` 2.12 and 2.13), and raises `IntegrationError` otherwise.
 
 **Refusals** reach the model as `{"error": "<why>"}`. ADK turns every MCP failure into text for the
 model; when the gateway refused the token itself, the tool callback raises `GatewayTokenRefused`

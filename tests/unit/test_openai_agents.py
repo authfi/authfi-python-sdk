@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
 from typing import Any, cast
@@ -10,13 +11,15 @@ import pytest
 
 pytest.importorskip("agents")
 
-from agents import Agent, Runner, RunResult
+from agents import Agent, ModelSettings, Runner, RunResult
 from agents.items import ToolCallOutputItem
+from agents.models.interface import ModelTracing
 from agents.tracing import TracingProcessor
 from agents.tracing.spans import Span
 from agents.tracing.traces import Trace
 
 from authfi import AgentKey, AsyncAuthFI, AuthFI, ConfigurationError, GatewayTokenRefused
+from authfi._protocol.ids import step_traceparent
 from authfi.gateway import APPROVAL_ARGUMENT, HOLD_MESSAGE
 from authfi.openai_agents import AuthFIMCPServer, AuthFITraceProcessor, OpenAIAgentsIntegration
 from tests.fake_gateway import ALLOWED, NEVER, STEP_UP, UNGRANTED, FakeGateway
@@ -360,7 +363,7 @@ def test_a_blocking_credential_is_refused(fake: FakeGateway, key: AgentKey) -> N
 
 def test_run_config_names_the_agent(integration: OpenAIAgentsIntegration) -> None:
     config = integration.run_config(trace_metadata={"case": "1"})
-    assert config.trace_metadata == {"case": "1", "authfi_agent_id": AGENT}
+    assert config.trace_metadata == {"case": "1", "authfi_agent_id": AGENT, "authfi_run_id": integration.run_id}
     assert config.trace_include_sensitive_data is False
 
 
@@ -530,3 +533,203 @@ def test_there_is_one_pending_approval_vocabulary() -> None:
 
     assert issubclass(PendingApproval, Base)
     assert [f for f in PendingApproval.__dataclass_fields__] == ["approval_id", "tool", "args", "item"]
+
+
+async def test_export_steps_sends_the_agents_steps_to_authfi_without_the_words(
+    fake: FakeGateway, integration: OpenAIAgentsIntegration, tools: AuthFIMCPServer
+) -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
+    from opentelemetry.sdk.trace import TracerProvider
+
+    provider = TracerProvider()
+    integration.export_steps(tracer_provider=provider)
+    fake.model_script += [_use(ALLOWED), [{"type": "text", "text": "Read it."}]]
+
+    await Runner.run(_agent(integration, tools), PROMPT, run_config=integration.run_config(capture_content=True))
+    integration.configure_tracing()
+    await asyncio.to_thread(provider.force_flush)
+    await asyncio.to_thread(provider.shutdown)
+
+    steps = fake.exported_spans()
+    names = [s["name"] for s in steps]
+    assert any(n.startswith("workflow ") for n in names)
+    assert any(n.startswith("invoke_agent ") for n in names)
+    assert any(n.startswith("execute_tool ") for n in names)
+    assert any(n.startswith("chat ") for n in names)
+    for step in steps:
+        assert step["attributes"]["authfi.agent_id"] == AGENT
+        assert step["attributes"]["authfi.run_id"] == integration.run_id
+        assert step["headers"]["authorization"].startswith("Bearer tok-minted-")
+    posted = b"".join(r["body"] for r in fake.requests if r["path"] == "/otlp/v1/traces")
+    assert b"ada@example.com" not in posted  # the bridge never reads the words
+    assert not any(t.encode() in posted for t in fake.minted)
+    execute = next(s for s in steps if s["name"].startswith("execute_tool "))
+    chat = next(s for s in steps if s["name"].startswith("chat "))
+    assert execute["attributes"]["gen_ai.operation.name"] == "execute_tool"
+    assert execute["name"] == f"execute_tool {execute['attributes']['gen_ai.tool.name']}"
+    assert execute["attributes"]["gen_ai.tool.name"] == ALLOWED
+    assert chat["attributes"]["gen_ai.operation.name"] == "chat"
+
+
+def test_the_steps_processor_names_every_kind_of_step() -> None:
+    from agents.tracing.span_data import (
+        AgentSpanData,
+        FunctionSpanData,
+        GenerationSpanData,
+        GuardrailSpanData,
+        HandoffSpanData,
+        MCPListToolsSpanData,
+    )
+
+    from authfi.openai_agents import _step  # pyright: ignore[reportPrivateUsage]
+
+    assert _step(AgentSpanData(name="a")) == (
+        "invoke_agent a",
+        {"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "a"},
+    )
+    assert _step(FunctionSpanData(name="t", input="secret", output="secret"))[0] == "execute_tool t"
+    name, attrs = _step(GenerationSpanData(model="m", usage={"input_tokens": 3, "output_tokens": 4, "other": 1}))
+    assert name == "chat m"
+    assert attrs == {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.request.model": "m",
+        "gen_ai.usage.input_tokens": 3,
+        "gen_ai.usage.output_tokens": 4,
+    }
+    assert _step(HandoffSpanData("a", "b"))[0] == "handoff a to b"
+    assert _step(HandoffSpanData(None, None))[0] == "handoff ? to ?"
+    assert _step(GuardrailSpanData(name="g", triggered=True)) == ("guardrail g", {"authfi.guardrail.triggered": True})
+    assert _step(MCPListToolsSpanData(server="s"))[0] == "mcp_tools"
+
+
+def test_the_steps_processor_survives_spans_it_never_saw_start() -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.trace import TracerProvider
+
+    from authfi.openai_agents import AuthFIStepsProcessor, _nanos  # pyright: ignore[reportPrivateUsage]
+
+    processor = AuthFIStepsProcessor(TracerProvider())
+    processor._end("never-started", None)  # pyright: ignore[reportPrivateUsage]
+    processor.force_flush()
+    processor.shutdown()
+    assert _nanos(None) is None
+    assert _nanos("not a time") is None
+    assert _nanos("2026-10-29T10:00:00+00:00") == 1_793_268_000_000_000_000
+
+
+# --- every gateway call names the step that made it -------------------------------------------------------
+
+
+def _step_of(headers: dict[str, str]) -> tuple[str, str, str]:
+    """``(trace id, span id, flags)`` of a request's ``traceparent``."""
+    _, trace_id, span_id, flags = headers["traceparent"].split("-")
+    return trace_id, span_id, flags
+
+
+async def _flushed(integration: OpenAIAgentsIntegration, provider: Any) -> None:
+    integration.configure_tracing()
+    await asyncio.to_thread(provider.force_flush)
+    await asyncio.to_thread(provider.shutdown)
+
+
+async def test_a_model_call_and_a_tool_call_name_the_step_that_made_them(
+    fake: FakeGateway, integration: OpenAIAgentsIntegration, tools: AuthFIMCPServer
+) -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
+    from opentelemetry.sdk.trace import TracerProvider
+
+    provider = TracerProvider()
+    integration.export_steps(tracer_provider=provider)
+    fake.model_script += [_use(ALLOWED), [{"type": "text", "text": "Read it."}]]
+
+    await Runner.run(_agent(integration, tools), PROMPT, run_config=integration.run_config())
+    await _flushed(integration, provider)
+
+    exported = {(s["trace_id"], s["span_id"]): s["name"] for s in fake.exported_spans()}
+    models = [_step_of(r["headers"]) for r in fake.model_requests()]
+    calls = [_step_of(headers) for headers, _ in fake.tool_requests()]
+    assert len(models) == 2 and len(calls) == 1
+    for trace_id, span_id, flags in models:
+        assert exported[(trace_id, span_id)].startswith("chat ") and flags == "01"
+    assert models[0][1] != models[1][1]  # each model call is its own step
+    trace_id, span_id, flags = calls[0]
+    assert exported[(trace_id, span_id)] == f"execute_tool {ALLOWED}" and flags == "01"
+
+
+async def test_a_call_made_when_steps_are_not_exported_names_no_step(
+    fake: FakeGateway, integration: OpenAIAgentsIntegration, tools: AuthFIMCPServer
+) -> None:
+    fake.model_script += [_use(ALLOWED), [{"type": "text", "text": "Read it."}]]
+
+    await Runner.run(_agent(integration, tools), PROMPT, run_config=integration.run_config())
+
+    assert step_traceparent(integration.source) is None  # nothing is exported, so there is no step to name
+    for headers in [r["headers"] for r in fake.model_requests()] + [h for h, _ in fake.tool_requests()]:
+        assert "traceparent" in headers
+
+
+async def test_a_model_call_outside_any_step_is_fresh(fake: FakeGateway, integration: OpenAIAgentsIntegration) -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
+    from opentelemetry.sdk.trace import TracerProvider
+
+    provider = TracerProvider()
+    steps = integration.export_steps(tracer_provider=provider)
+    assert steps is provider
+    fake.model_script += [[{"type": "text", "text": "Hi."}]]
+
+    await integration.model("claude-haiku-5-5").get_response(  # not run by the Runner: no SDK span is current
+        system_instructions=None,
+        input="hi",
+        model_settings=ModelSettings(),
+        tools=[],
+        output_schema=None,
+        handoffs=[],
+        tracing=ModelTracing.DISABLED,
+        previous_response_id=None,
+        conversation_id=None,
+        prompt=None,
+    )
+    await _flushed(integration, provider)
+
+    assert _step_of(fake.model_requests()[0]["headers"])[2] == "00"
+
+
+# --- where the content of a model request came from (AuthFI-Input-Source) --------------------------------------------
+
+ODD_REQUEST = '{"messages": [{"role": "user", "content": [{"type": "video"}]}], "max_tokens": 1}'
+
+
+async def test_a_tool_result_in_the_next_model_request_is_marked_and_the_persons_own_first_turn_is_not(
+    fake: FakeGateway,
+    integration: OpenAIAgentsIntegration,
+    tools: AuthFIMCPServer,
+) -> None:
+    fake.model_script += [_use(ALLOWED), [{"type": "text", "text": "Read it."}]]
+
+    await Runner.run(_agent(integration, tools), PROMPT, run_config=integration.run_config())
+
+    assert fake.input_sources() == [None, "untrusted"]
+
+
+async def test_a_run_of_only_what_the_person_said_sends_no_mark(
+    fake: FakeGateway, integration: OpenAIAgentsIntegration, tools: AuthFIMCPServer
+) -> None:
+    fake.model_script += [[{"type": "text", "text": "Hello."}]]
+
+    await Runner.run(_agent(integration), PROMPT, run_config=integration.run_config())
+
+    assert fake.input_sources() == [None]
+
+
+async def test_a_model_request_whose_shape_the_sdk_cannot_read_is_marked(
+    fake: FakeGateway, integration: OpenAIAgentsIntegration, tools: AuthFIMCPServer
+) -> None:
+    gateway = integration.gateway
+    url = gateway.model_base_url("anthropic") + "/v1/messages"
+
+    await gateway.http_client().post(url, content=ODD_REQUEST, headers={"content-type": "application/json"})
+
+    assert fake.input_sources() == ["untrusted"]

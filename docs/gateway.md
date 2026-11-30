@@ -16,7 +16,11 @@ client = gateway.http_client()
 
 The client puts the current token on every request, sends it to AuthFI's origin only, follows no
 redirect, and sends an `X-Request-Id` and a `traceparent`, so a trace joins the gateway's record of
-the call. It is made once and closed with the project; do not close it yourself.
+the call. The `traceparent` is the framework step executing when the request is made, when the adapter exports
+its steps (`export_steps()`, see [frameworks](frameworks.md)); otherwise the active OpenTelemetry span, else a
+fresh value with the sampled flag off. A header you set is kept. An MCP call that names its step in
+`params._meta.traceparent`, the MCP convention for trace context, is sent with that step: an MCP client sends a
+request from a task that began with its session, which is not necessarily the call's step. It is made once and closed with the project; do not close it yourself.
 `gateway.new_http_client()` makes one you own and close, as an MCP client factory does.
 
 Give it to an MCP client or a provider SDK. The newer `anthropic` and `openai` packages are built
@@ -33,6 +37,28 @@ openai.OpenAI(base_url=gateway.model_base_url("openai"), api_key="unused",
 
 The token is never the SDK's `api_key` or a default header, which tracers record.
 
+## Where a model request's content came from
+
+A framework often puts a tool's output or fetched text into a user turn, which the gateway cannot tell from the person's own
+words. The SDK says so with `AuthFI-Input-Source: untrusted` on any model request that holds a tool's output, a text the
+framework labelled `Observation:` or `Tool result:`, or a block or shape it does not know (when in doubt, it marks). A request
+of only what the person typed sends no header: the gateway lets code add taint and never remove it. For text your app fetches
+into a user turn itself:
+
+```python
+with authfi.untrusted_input():
+    answer = run_the_agent(fetched_text)
+```
+
+## The agent's token is bound to its key
+
+An agent's token is bound to a key this process holds (DPoP). `http_client()`, `new_http_client()`, the
+MCP client factory and `cloud_credentials` send `Authorization: DPoP <token>` and a new proof for every
+request, and answer the server's nonce once (`use_dpop_nonce`). You do nothing. For a request of your own,
+use `agent.headers(method, url)`: a proof is good for one request. A machine client's token is not bound
+(the platform cannot bind a `client_credentials` token), so it stays Bearer, and so does an agent's token for a
+customer's API. `task.gateway()` is this gateway with a task's credential.
+
 ## What the gateway answered
 
 ```python
@@ -42,6 +68,10 @@ match outcome:
     case ToolRefused():                                tell_the_model(outcome.model_text)   # code, reason, required_scope, result
     case ToolApprovalRequired(approval_id=approval):   pause_until_a_person_decides(approval)
 ```
+
+A call a task refused (`EMDT003` to `EMDT014`) says why in one word (`outcome.why`: `outside_task`,
+`over_budget`, `task_ended`, ...) and what the agent can still do (`outcome.next_step`; `outcome.as_dict()`
+for code). `model_text` carries it, and it never offers to start a new task.
 
 `ToolOutcome` is the union of those three frozen dataclasses (from `authfi` or `authfi.gateway`), so a
 type checker narrows each arm: `approval_id` is a `str` where a call is held, and exists nowhere
@@ -73,6 +103,7 @@ credential = outcome.credential       # access_key_id, secret_access_key (a Secr
 ```
 
 A refusal raises `APIError` with the gateway's code. `expires_in` is 1 to 900 seconds, the most the platform issues.
+`agent.cloud.credentials(account, role, duration)` is the same call.
 
 ## In asyncio code
 
