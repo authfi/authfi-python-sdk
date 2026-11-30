@@ -217,3 +217,9 @@ def test_the_event_list_is_the_platforms() -> None:
         "login.success",
         "login.failed",
     }
+
+
+def test_only_the_sha256_scheme_prefix_is_accepted() -> None:
+    digest = platform_signature(SECRET, str(NOW), BODY)
+    for prefix in ("sha512=", "SHA256=", "sha256:", "sha-256"):
+        refused("webhook_signature_malformed", headers={**delivery(), SIGNATURE_HEADER: prefix + digest})

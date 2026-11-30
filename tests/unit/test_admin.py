@@ -683,3 +683,12 @@ async def test_the_async_admin_is_cached_and_every_listing_follows_its_cursors(
         assert len([p async for p in admin.permissions.iterate(limit=2)]) == 3
         assert len([r async for r in admin.roles.iterate(limit=2)]) == 3
         assert len([b async for b in admin.bindings.iterate(subject=f"user:{USER}", limit=2)]) == 3
+
+
+def test_a_path_segment_and_a_search_query_are_encoded() -> None:
+    from authfi._protocol.admin_calls import BindingCalls, UserCalls
+
+    revoke = BindingCalls.revoke("user:a b%2fc", ROLE)
+    assert revoke.path == f"{BindingCalls.base}/user:a%20b%252fc/{ROLE}"
+    listing = UserCalls.list(None, None, "a b&x=1#")
+    assert listing.url("https://x.example").endswith("q=a+b%26x%3D1%23")
