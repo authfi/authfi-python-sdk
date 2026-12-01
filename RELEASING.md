@@ -31,7 +31,24 @@ A version on PyPI can never be replaced or reused, so everything below happens b
    or has no changelog section, runs the tests, builds, checks with `twine check --strict`, installs the wheel in a
    clean environment, and uploads `dist/`.
 4. The `publish` job waits for a reviewer to approve the `pypi` environment, then publishes through OpenID Connect
-   with a provenance attestation. It runs on a GitHub-hosted runner on purpose: attestations are produced only there.
+   with a provenance attestation. It runs on `ubuntu-latest` today; see the next section.
 5. Check `pip install authfi==1.2.3` from a clean machine.
 
 If the build job fails, fix `main` and tag the next patch version. Do not move a tag.
+
+## Self-hosted runners
+
+What PyPI and the publish action document (checked 2 Dec 2026):
+
+- PyPI's trusted-publisher pages (security model, using a publisher, troubleshooting, producing attestations) say
+  nothing about self-hosted runners. Trusted publishing is defined by the workflow's OIDC identity (owner,
+  repository, workflow file, environment), not by the machine that runs it.
+- `pypa/gh-action-pypi-publish` says: "Self-hosted runners are best effort, provided no other unsupported things
+  influence them." and "We are unable to test this in CI and they may break." It is docker-based, so the runner must be
+  GNU/Linux with Docker.
+- Nothing documented says attestations are lost on a self-hosted runner. Attestations are signed with the same
+  OIDC identity, so we expect them to work, but that is an inference and has not been tried.
+
+So the documented cost of moving `publish` to a self-hosted runner is support, not a feature: it needs Linux with
+Docker, and a break would be ours to fix. Rehearse once on TestPyPI before relying on it. The `build` job already
+needs no publishing permission and can run on any runner. The CTO decides the runner.
