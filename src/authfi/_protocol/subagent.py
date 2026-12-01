@@ -44,6 +44,13 @@ class SubAgentGrant:
     #: The agents above it, its parent first and the registered root last.
     chain: tuple[str, ...]
     capabilities: tuple[str, ...]
+    #: The profile it runs, and what the platform's check of it came to: ``approved``, ``observed`` (the root's
+    #: version does not list it; admitted while an observation window is open) or ``skipped_no_approved_version``.
+    profile: str
+    profile_check: str
+    #: The root's approved configuration version the token names, empty when there is none.
+    cfg_ver: str
+    scope: str
     access_token: Secret
     token_type: str
     expires_in: int
@@ -75,19 +82,22 @@ def sub_agent_request(
     credential: Mapping[str, str],
     *,
     name: str,
+    profile: str,
     permissions: Sequence[str],
     audience: str | None,
-    run_id: str | None,
     framework: str | None,
 ) -> HttpRequest:
     """Make a sub-agent with the parent's own access token and its DPoP proof. Never retried after send."""
     if not name or not name.strip():
         raise ConfigurationError("name is required: it is what people read for this sub-agent")
-    body: dict[str, Any] = {"name": name.strip(), "permissions": _permissions(permissions)}
+    if not isinstance(profile, str) or not profile.strip():  # type: ignore[redundant-expr]  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise ConfigurationError(
+            "profile is required: the name of a profile in the registered agent's approved configuration",
+            code="sub_agent_request_invalid",
+        )
+    body: dict[str, Any] = {"name": name.strip(), "profile": profile.strip(), "permissions": _permissions(permissions)}
     if audience:
         body["audience"] = audience
-    if run_id:
-        body["run_id"] = run_id
     if framework:
         body["framework"] = framework
     return _json("POST", url, "the sub-agent endpoint", credential, body)
@@ -138,6 +148,10 @@ def parse_sub_agent(response: HttpResponse, what: str = "the sub-agent endpoint"
         depth=depth if isinstance(depth, int) and not isinstance(depth, bool) else 0,
         chain=tuple(c for c in cast(list[object], chain) if isinstance(c, str)) if isinstance(chain, list) else (),
         capabilities=tuple(c for c in cast(list[object], caps) if isinstance(c, str)) if isinstance(caps, list) else (),
+        profile=str(found.get("profile") or ""),
+        profile_check=str(found.get("profile_check") or ""),
+        cfg_ver=str(found.get("cfg_ver") or ""),
+        scope=str(found.get("scope") or ""),
         access_token=Secret(_text(found, "access_token", what, response.status)),
         token_type=str(found.get("token_type") or "Bearer"),
         expires_in=expires if isinstance(expires, int) and not isinstance(expires, bool) and expires > 0 else 300,

@@ -11,7 +11,8 @@ A sub-agent is a credential, like the agent's own token, and an adapter takes it
 agent id and a WIMSE id of its own, so the console and the audit tape name it and not its parent, and every call it
 makes is held to what it holds. It holds no key, so only the agent that made it can get a token for it, and it holds
 only what that agent holds: asking for more raises :class:`~authfi.APIError` with the code ``ESUBAGENT002`` and
-nothing is made. A sub-agent can make sub-agents the same way, up to eight generations below the registered agent.
+nothing is made. A sub-agent can make sub-agents the same way, up to four generations below the registered agent
+(a fifth is refused, ``ESUBAGENT003``).
 
 Leaving the ``with`` forgets the credential. The platform's record of the sub-agent stays, as evidence.
 """
@@ -152,6 +153,10 @@ class _SubAgentState:
             chain=self.grant.chain,
             # What it holds is what the platform says now: a grant its parent lost is not in the new token.
             capabilities=grant.capabilities,
+            profile=self.grant.profile,
+            profile_check=self.grant.profile_check,
+            cfg_ver=grant.cfg_ver,
+            scope=grant.scope,
             access_token=grant.access_token,
             token_type=grant.token_type,
             expires_in=grant.expires_in,
@@ -247,13 +252,13 @@ class SubAgent(_SubAgentState, TokenSource):
         self,
         name: str,
         *,
+        profile: str,
         permissions: Sequence[str],
         audience: str | None = None,
-        run_id: str | None = None,
         framework: str | None = None,
     ) -> SubAgent:
         """A sub-agent of this one: see :meth:`authfi.agents.AgentAuth.sub_agent`."""
-        return spawn(self, name, permissions, audience, run_id, framework)
+        return spawn(self, name, profile, permissions, audience, framework)
 
 
 class AsyncSubAgent(_SubAgentState, AsyncTokenSource):
@@ -324,21 +329,21 @@ class AsyncSubAgent(_SubAgentState, AsyncTokenSource):
         self,
         name: str,
         *,
+        profile: str,
         permissions: Sequence[str],
         audience: str | None = None,
-        run_id: str | None = None,
         framework: str | None = None,
     ) -> AsyncSubAgent:
         """See :meth:`SubAgent.sub_agent`."""
-        return await spawn_async(self, name, permissions, audience, run_id, framework)
+        return await spawn_async(self, name, profile, permissions, audience, framework)
 
 
 def spawn(
     parent: AgentAuth | SubAgent,
     name: str,
+    profile: str,
     permissions: Sequence[str],
     audience: str | None,
-    run_id: str | None,
     framework: str | None,
 ) -> SubAgent:
     """Make a sub-agent of ``parent`` (an agent or a sub-agent) and its first token."""
@@ -350,9 +355,9 @@ def spawn(
             url,
             credential,
             name=name,
+            profile=profile,
             permissions=permissions,
             audience=audience,
-            run_id=run_id,
             framework=framework or _framework_of(parent),
         ),
     )
@@ -363,9 +368,9 @@ def spawn(
 async def spawn_async(
     parent: AsyncAgentAuth | AsyncSubAgent,
     name: str,
+    profile: str,
     permissions: Sequence[str],
     audience: str | None,
-    run_id: str | None,
     framework: str | None,
 ) -> AsyncSubAgent:
     """See :func:`spawn`."""
@@ -377,9 +382,9 @@ async def spawn_async(
             url,
             credential,
             name=name,
+            profile=profile,
             permissions=permissions,
             audience=audience,
-            run_id=run_id,
             framework=framework or _framework_of(parent),
         ),
     )
