@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import pickle
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -31,6 +31,8 @@ class Tree:
         self.parent: dict[str, str] = {}
         self.profile_of: dict[str, str] = {}
         self.minted = 0
+        self.tamper: Callable[[dict[str, Any]], None] | None = None
+        self.renew_bodies: list[dict[str, Any]] = []
         self.profiles = {"worker", "reviewer"}
         platform.route("POST", SPAWN, self._spawn)
 
@@ -54,28 +56,26 @@ class Tree:
         token = self.platform.access_token(
             sub=child, client_id=child, parent_agent=self.parent[child], agent_chain=chain
         )
-        return json_response(
-            {
-                "data": {
-                    "agent_id": child,
-                    "wimse_id": f"spiffe://proj.example/ai/agent/{child}",
-                    "name": name,
-                    "parent_agent_id": self.parent[child],
-                    "root_agent_id": chain[-1],
-                    "depth": len(chain),
-                    "chain": chain,
-                    "capabilities": self.held[child],
-                    "profile": self.profile_of[child],
-                    "profile_check": "approved",
-                    "cfg_ver": "cfg_7",
-                    "scope": " ".join(self.held[child]),
-                    "access_token": token,
-                    "token_type": "Bearer",
-                    "expires_in": 900,
-                }
-            },
-            status=status,
-        )
+        data = {
+            "agent_id": child,
+            "wimse_id": f"spiffe://proj.example/ai/agent/{child}",
+            "name": name,
+            "parent_agent_id": self.parent[child],
+            "root_agent_id": chain[-1],
+            "depth": len(chain),
+            "chain": chain,
+            "capabilities": self.held[child],
+            "profile": self.profile_of[child],
+            "profile_check": "approved",
+            "cfg_ver": "cfg_7",
+            "scope": " ".join(self.held[child]),
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_in": 900,
+        }
+        if self.tamper:
+            self.tamper(data)
+        return json_response({"data": data}, status=status)
 
     def _spawn(self, request: httpx.Request) -> httpx.Response:
         caller = self._caller(request)
@@ -112,6 +112,7 @@ class Tree:
             return json_response(
                 {"error": {"code": "ESUBAGENT006", "message": "no such sub-agent of yours"}}, status=403
             )
+        self.renew_bodies.append(json.loads(request.content or b"{}"))
         # What the child holds now is what its parent still holds.
         self.held[child] = [p for p in self.held[child] if p in self.held[caller]]
         return self._answer(child, child, 200)
@@ -361,3 +362,78 @@ async def test_the_asyncio_headers_renew_a_token_that_is_about_to_end(
         sub = await project.agent(AGENT, key).sub_agent("crm", profile="worker", permissions=["mcp:crm.read"])
         clock.advance(1000)
         assert await sub.headers("POST", platform.issuer + "/mcp") and tree.minted == 2
+
+
+def test_a_closed_sub_agent_is_not_revived_by_force(agent: AgentAuth, tree: Tree) -> None:
+    sub = agent.sub_agent("kid", profile="worker", permissions=["mcp:crm.read"])
+    sub.close()
+    minted = tree.minted
+    with pytest.raises(ConfigurationError):
+        sub.token(force=True)
+    with pytest.raises(ConfigurationError):
+        sub.token()
+    assert tree.minted == minted, "a closed sub-agent asked the platform for a token"
+
+
+async def test_a_closed_asyncio_sub_agent_is_not_revived_by_force(
+    platform: AgentPlatform, tree: Tree, key: AgentKey, clock: FakeClock
+) -> None:
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as project:
+        sub = await project.agent(AGENT, key).sub_agent("crm", profile="worker", permissions=["mcp:crm.read"])
+        sub.close()
+        minted = tree.minted
+        with pytest.raises(ConfigurationError):
+            await sub.token(force=True)
+        assert tree.minted == minted
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda d: d.pop("parent_agent_id"),
+        lambda d: d.pop("root_agent_id"),
+        lambda d: d.pop("depth"),
+        lambda d: d.pop("chain"),
+        lambda d: d.update(chain=[]),
+        lambda d: d.update(chain=["agt_other"]),
+        lambda d: d.pop("capabilities"),
+        lambda d: d.update(expires_in=-5),
+        lambda d: d.update(expires_in=0),
+        lambda d: d.update(expires_in="abc"),
+        lambda d: d.update(expires_in=None),
+        lambda d: d.pop("expires_in"),
+        lambda d: d.update(agent_id=AGENT),
+        lambda d: d.update(agent_id=d["parent_agent_id"]),
+    ],
+)
+def test_an_invalid_platform_answer_fails_closed(
+    agent: AgentAuth, tree: Tree, tamper: Callable[[dict[str, Any]], None]
+) -> None:
+    tree.tamper = tamper
+    with pytest.raises(APIError) as caught:
+        agent.sub_agent("kid", profile="worker", permissions=["mcp:crm.read"])
+    assert caught.value.code == "invalid_response"
+
+
+def test_a_renewal_answering_for_another_agent_is_refused(agent: AgentAuth, tree: Tree, clock: FakeClock) -> None:
+    sub = agent.sub_agent("kid", profile="worker", permissions=["mcp:crm.read"])
+    tree.tamper = lambda d: d.update(agent_id="agt_someone_else")
+    clock.advance(1000)
+    with pytest.raises(APIError):
+        sub.token()
+
+
+def test_a_renewal_sends_the_audience_the_sub_agent_was_made_for(
+    agent: AgentAuth, tree: Tree, clock: FakeClock
+) -> None:
+    sub = agent.sub_agent("kid", profile="worker", permissions=["mcp:crm.read"], audience="https://api.example/")
+    clock.advance(1000)
+    sub.token()
+    assert tree.renew_bodies == [{"audience": "https://api.example/"}]
+
+
+def test_exactly_the_most_permissions_is_sent(platform: AgentPlatform, tree: Tree, agent: AgentAuth) -> None:
+    exact = [f"mcp:t{n}.read" for n in range(MAX_SUB_AGENT_PERMISSIONS)]
+    tree.held[AGENT].extend(exact)
+    sub = agent.sub_agent("kid", profile="worker", permissions=exact)
+    assert len(sub.permissions) == MAX_SUB_AGENT_PERMISSIONS

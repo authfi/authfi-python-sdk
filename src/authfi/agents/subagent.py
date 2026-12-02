@@ -33,7 +33,7 @@ from authfi._protocol.subagent import (
     sub_agent_request,
     sub_agent_token_request,
 )
-from authfi.errors import ConfigurationError
+from authfi.errors import APIError, ConfigurationError
 from authfi.secret import Secret
 from authfi.tokens import AsyncTokenSource, TokenSource, check_destination
 
@@ -70,8 +70,13 @@ class _SubAgentState:
     agent: Any
     project: Any
 
-    def _setup(self, grant: SubAgentGrant, key: _dpop.DPoPKey | None, time: Callable[[], float]) -> None:
+    def _setup(
+        self, grant: SubAgentGrant, key: _dpop.DPoPKey | None, time: Callable[[], float], audience: str | None
+    ) -> None:
+        if grant.agent_id == self.parent.agent_id or grant.parent_agent_id != self.parent.agent_id:
+            raise APIError("invalid_response", "the platform answered a sub-agent that is not a child of its parent", 0)
         self.grant = grant
+        self._audience = audience
         self._token: Secret | None = grant.access_token
         self._closed = False
         self._key = key
@@ -142,7 +147,14 @@ class _SubAgentState:
             raise ConfigurationError("this sub-agent is closed: its credential was forgotten when its with block ended")
         return self._token.reveal()
 
+    def _refuse_closed(self) -> None:
+        if self._closed:
+            raise ConfigurationError("this sub-agent is closed: it is not renewed")
+
     def _take(self, grant: SubAgentGrant) -> None:
+        self._refuse_closed()
+        if grant.agent_id != self.grant.agent_id:
+            raise APIError("invalid_response", "a renewal answered for another agent", 0)
         self.grant = SubAgentGrant(
             agent_id=self.grant.agent_id,
             wimse_id=self.grant.wimse_id,
@@ -205,11 +217,12 @@ class SubAgent(_SubAgentState, TokenSource):
         grant: SubAgentGrant,
         key: _dpop.DPoPKey | None,
         time: Callable[[], float],
+        audience: str | None = None,
     ) -> None:
         self.parent = parent
         self.agent = parent.agent if isinstance(parent, SubAgent) else parent
         self.project = self.agent.project
-        self._setup(grant, key, time)
+        self._setup(grant, key, time, audience)
 
     def token(self, *, force: bool = False) -> str:
         """The sub-agent's token, renewed from its parent's grants as they are now when it is about to end."""
@@ -233,9 +246,10 @@ class SubAgent(_SubAgentState, TokenSource):
         return None
 
     def _renew(self) -> None:
+        self._refuse_closed()
         url = self.project.resolve_api_origin() + self._renew_path()
         response = self.parent._send_own(  # pyright: ignore[reportPrivateUsage]
-            "POST", url, lambda credential: sub_agent_token_request(url, credential, audience=None)
+            "POST", url, lambda credential: sub_agent_token_request(url, credential, audience=self._audience)
         )
         self._take(parse_sub_agent(response, "the sub-agent token endpoint"))
 
@@ -274,11 +288,12 @@ class AsyncSubAgent(_SubAgentState, AsyncTokenSource):
         grant: SubAgentGrant,
         key: _dpop.DPoPKey | None,
         time: Callable[[], float],
+        audience: str | None = None,
     ) -> None:
         self.parent = parent
         self.agent = parent.agent if isinstance(parent, AsyncSubAgent) else parent
         self.project = self.agent.project
-        self._setup(grant, key, time)
+        self._setup(grant, key, time, audience)
 
     async def token(self, *, force: bool = False) -> str:
         """See :meth:`SubAgent.token`."""
@@ -302,9 +317,10 @@ class AsyncSubAgent(_SubAgentState, AsyncTokenSource):
         return None
 
     async def _renew(self) -> None:
+        self._refuse_closed()
         url = await self.project.resolve_api_origin() + self._renew_path()
         response = await self.parent._send_own(  # pyright: ignore[reportPrivateUsage]
-            "POST", url, lambda credential: sub_agent_token_request(url, credential, audience=None)
+            "POST", url, lambda credential: sub_agent_token_request(url, credential, audience=self._audience)
         )
         self._take(parse_sub_agent(response, "the sub-agent token endpoint"))
 
@@ -362,7 +378,7 @@ def spawn(
         ),
     )
     grant = parse_sub_agent(response)
-    return SubAgent(parent, grant, _proved_key(parent), parent.project.clock.time)
+    return SubAgent(parent, grant, _proved_key(parent), parent.project.clock.time, audience)
 
 
 async def spawn_async(
@@ -389,4 +405,4 @@ async def spawn_async(
         ),
     )
     grant = parse_sub_agent(response)
-    return AsyncSubAgent(parent, grant, _proved_key(parent), parent.project.clock.time)
+    return AsyncSubAgent(parent, grant, _proved_key(parent), parent.project.clock.time, audience)

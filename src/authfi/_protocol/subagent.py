@@ -126,6 +126,13 @@ def _text(data: Mapping[str, Any], key: str, what: str, status: int) -> str:
     return value
 
 
+def _strings(data: Mapping[str, Any], key: str, what: str, status: int) -> tuple[str, ...]:
+    value = data.get(key)
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in cast(list[object], value)):
+        raise APIError("invalid_response", f"{what} answered no {key}", status)
+    return tuple(cast(list[str], value))
+
+
 def parse_sub_agent(response: HttpResponse, what: str = "the sub-agent endpoint") -> SubAgentGrant:
     """The sub-agent and its token, or the platform's refusal (``ESUBAGENT002``: more than its parent holds)."""
     if response.status not in (200, 201):
@@ -135,24 +142,39 @@ def parse_sub_agent(response: HttpResponse, what: str = "the sub-agent endpoint"
     if not isinstance(data, dict):
         raise APIError("invalid_response", f"{what} answered no data", response.status)
     found = cast(dict[str, Any], data)
-    caps = found.get("capabilities")
-    chain = found.get("chain")
+    agent_id = _text(found, "agent_id", what, response.status)
+    parent_id = _text(found, "parent_agent_id", what, response.status)
+    root_id = _text(found, "root_agent_id", what, response.status)
+    if agent_id == parent_id or agent_id == root_id:
+        raise APIError("invalid_response", f"{what} answered an identity that is its parent's", response.status)
     depth = found.get("depth")
+    if not isinstance(depth, int) or isinstance(depth, bool) or depth < 1:
+        raise APIError("invalid_response", f"{what} answered no depth", response.status)
+    chain = _strings(found, "chain", what, response.status)
+    if not chain or chain[0] != parent_id or chain[-1] != root_id:
+        raise APIError(
+            "invalid_response",
+            f"{what} answered a chain that does not run from its parent to its root",
+            response.status,
+        )
+    caps = _strings(found, "capabilities", what, response.status)
     expires = found.get("expires_in")
+    if not isinstance(expires, int) or isinstance(expires, bool) or expires <= 0:
+        raise APIError("invalid_response", f"{what} answered no positive expires_in", response.status)
     return SubAgentGrant(
-        agent_id=_text(found, "agent_id", what, response.status),
+        agent_id=agent_id,
         wimse_id=str(found.get("wimse_id") or ""),
         name=str(found.get("name") or ""),
-        parent_agent_id=str(found.get("parent_agent_id") or ""),
-        root_agent_id=str(found.get("root_agent_id") or ""),
-        depth=depth if isinstance(depth, int) and not isinstance(depth, bool) else 0,
-        chain=tuple(c for c in cast(list[object], chain) if isinstance(c, str)) if isinstance(chain, list) else (),
-        capabilities=tuple(c for c in cast(list[object], caps) if isinstance(c, str)) if isinstance(caps, list) else (),
+        parent_agent_id=parent_id,
+        root_agent_id=root_id,
+        depth=depth,
+        chain=chain,
+        capabilities=caps,
         profile=str(found.get("profile") or ""),
         profile_check=str(found.get("profile_check") or ""),
         cfg_ver=str(found.get("cfg_ver") or ""),
         scope=str(found.get("scope") or ""),
         access_token=Secret(_text(found, "access_token", what, response.status)),
         token_type=str(found.get("token_type") or "Bearer"),
-        expires_in=expires if isinstance(expires, int) and not isinstance(expires, bool) and expires > 0 else 300,
+        expires_in=expires,
     )
