@@ -437,3 +437,82 @@ def test_exactly_the_most_permissions_is_sent(platform: AgentPlatform, tree: Tre
     tree.held[AGENT].extend(exact)
     sub = agent.sub_agent("kid", profile="worker", permissions=exact)
     assert len(sub.permissions) == MAX_SUB_AGENT_PERMISSIONS
+
+
+def _grant_answer(**over: Any) -> HttpResponse:
+    data: dict[str, Any] = {
+        "agent_id": "agt_c",
+        "parent_agent_id": "agt_p",
+        "root_agent_id": "agt_r",
+        "depth": 2,
+        "chain": ["agt_p", "agt_r"],
+        "capabilities": ["mcp:crm.read"],
+        "expires_in": 900,
+        "access_token": "t",
+    }
+    data.update(over)
+    return HttpResponse(
+        status=201, headers=(), body=json.dumps({"data": data}).encode(), url="https://x/", request_id="r"
+    )
+
+
+def test_the_well_formed_answer_parses() -> None:
+    assert parse_sub_agent(_grant_answer()).chain == ("agt_p", "agt_r")
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"depth": 0},
+        {"depth": True},
+        {"expires_in": True},
+        {"agent_id": "agt_r"},
+        {"agent_id": "agt_p"},
+        {"chain": ["agt_x", "agt_r"]},
+        {"chain": ["agt_p", "agt_x"]},
+        {"chain": []},
+    ],
+)
+def test_each_rule_of_a_well_formed_answer_refuses_on_its_own(over: dict[str, Any]) -> None:
+    with pytest.raises(APIError) as caught:
+        parse_sub_agent(_grant_answer(**over))
+    assert caught.value.code == "invalid_response"
+
+
+@pytest.mark.parametrize(
+    "forge",
+    [
+        lambda d: d.update(root_agent_id="agt_forged", chain=[d["parent_agent_id"], "agt_forged"]),
+        lambda d: d.update(chain=[d["parent_agent_id"], "agt_forged", AGENT]),
+        lambda d: d.update(chain=[d["parent_agent_id"], AGENT, AGENT], depth=3),
+        lambda d: d.update(depth=5),
+        lambda d: d.update(parent_agent_id="agt_forged", chain=["agt_forged", AGENT]),
+    ],
+)
+def test_a_grandchild_must_extend_its_parents_chain_and_share_its_root(
+    agent: AgentAuth, tree: Tree, forge: Callable[[dict[str, Any]], None]
+) -> None:
+    one = agent.sub_agent("one", profile="worker", permissions=["mcp:crm.read"])
+    tree.tamper = forge
+    with pytest.raises(APIError) as caught:
+        one.sub_agent("two", profile="worker", permissions=["mcp:crm.read"])
+    assert caught.value.code == "invalid_response"
+
+
+def test_a_first_generation_that_names_another_parent_is_refused(agent: AgentAuth, tree: Tree) -> None:
+    tree.tamper = lambda d: d.update(parent_agent_id="agt_x", root_agent_id="agt_x", chain=["agt_x"])
+    with pytest.raises(APIError) as caught:
+        agent.sub_agent("kid", profile="worker", permissions=["mcp:crm.read"])
+    assert caught.value.code == "invalid_response"
+
+
+async def test_an_asyncio_renewal_sends_the_audience(
+    platform: AgentPlatform, tree: Tree, key: AgentKey, clock: FakeClock
+) -> None:
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as project:
+        sub = await project.agent(AGENT, key).sub_agent(
+            "crm", profile="worker", permissions=["mcp:crm.read"], audience="https://api.example/"
+        )
+        clock.advance(1000)
+        await sub.token()
+        assert tree.renew_bodies == [{"audience": "https://api.example/"}]

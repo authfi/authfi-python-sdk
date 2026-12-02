@@ -73,8 +73,19 @@ class _SubAgentState:
     def _setup(
         self, grant: SubAgentGrant, key: _dpop.DPoPKey | None, time: Callable[[], float], audience: str | None
     ) -> None:
-        if grant.agent_id == self.parent.agent_id or grant.parent_agent_id != self.parent.agent_id:
-            raise APIError("invalid_response", "the platform answered a sub-agent that is not a child of its parent", 0)
+        above = self.parent
+        root = above.root_agent_id if isinstance(above, _SubAgentState) else above.agent_id
+        chain = (above.agent_id, *(above.chain if isinstance(above, _SubAgentState) else ()))
+        if (
+            grant.agent_id == above.agent_id
+            or grant.parent_agent_id != above.agent_id
+            or grant.root_agent_id != root
+            or grant.chain != chain
+            or grant.depth != len(chain)
+        ):
+            raise APIError(
+                "invalid_response", "the platform answered a sub-agent that does not extend its parent's chain", 0
+            )
         self.grant = grant
         self._audience = audience
         self._token: Secret | None = grant.access_token
