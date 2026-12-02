@@ -13,6 +13,8 @@ import jwt
 import pytest
 
 from authfi import AgentKey, APIError, AsyncAuthFI, AuthFI, ConfigurationError
+from authfi._protocol.http import HttpResponse
+from authfi._protocol.subagent import MAX_SUB_AGENT_PERMISSIONS, parse_sub_agent
 from authfi.agents import AgentAuth, AsyncAgentAuth, AsyncSubAgent, SubAgent
 from tests.agent_platform import AGENT, AgentPlatform
 from tests.support import FakeClock, json_response
@@ -299,3 +301,63 @@ async def test_a_closed_asyncio_sub_agent_forgets_its_credential(
             assert sub.permissions == ("mcp:crm.read",)
         with pytest.raises(ConfigurationError):
             await sub.token()
+
+
+def test_an_audience_is_sent_and_too_many_permissions_are_refused_before_sending(
+    agent: AgentAuth, tree: Tree, platform: AgentPlatform
+) -> None:
+    agent.sub_agent("kid", profile="worker", permissions=["mcp:crm.read"], audience="https://api.example/")
+    assert tree.last_body["audience"] == "https://api.example/"
+    too_many = [f"mcp:t{n}.read" for n in range(MAX_SUB_AGENT_PERMISSIONS + 1)]
+    before = len(platform.calls("POST", SPAWN))
+    with pytest.raises(ConfigurationError):
+        agent.sub_agent("kid", profile="worker", permissions=too_many)
+    assert len(platform.calls("POST", SPAWN)) == before
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"[]", b'{"data": 1}', b'{"data": {"agent_id": ""}}'],
+)
+def test_an_answer_without_the_sub_agent_is_an_invalid_response(body: bytes) -> None:
+    response = HttpResponse(status=201, headers=(), body=body, url="https://x.example/", request_id="r")
+    with pytest.raises(APIError) as caught:
+        parse_sub_agent(response)
+    assert caught.value.code == "invalid_response"
+
+
+async def test_an_asyncio_sub_agent_renews_and_never_retries_a_bearer_token(
+    platform: AgentPlatform, tree: Tree, key: AgentKey, clock: FakeClock
+) -> None:
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as project:
+        agent: AsyncAgentAuth = project.agent(AGENT, key)
+        sub = await agent.sub_agent("crm", profile="worker", permissions=["mcp:crm.read"])
+        await sub.token()
+        clock.advance(1000)
+        assert await sub.token() and tree.minted == 2, "an ended token was not renewed"
+        assert await sub.token(force=True) and tree.minted == 3
+        assert await sub.headers("POST", platform.issuer + "/mcp")
+        assert await sub.retry_headers("GET", platform.issuer + "/mcp", 401, None, "n") is None
+
+
+def test_a_sub_agent_renews_when_forced(agent: AgentAuth, tree: Tree) -> None:
+    sub = agent.sub_agent("kid", profile="worker", permissions=["mcp:crm.read"])
+    sub.token()
+    assert sub.token(force=True) and tree.minted == 2
+
+
+def test_the_headers_renew_a_token_that_is_about_to_end(
+    agent: AgentAuth, platform: AgentPlatform, tree: Tree, clock: FakeClock
+) -> None:
+    sub = agent.sub_agent("kid", profile="worker", permissions=["mcp:crm.read"])
+    clock.advance(1000)
+    assert sub.headers("POST", platform.issuer + "/mcp") and tree.minted == 2
+
+
+async def test_the_asyncio_headers_renew_a_token_that_is_about_to_end(
+    platform: AgentPlatform, tree: Tree, key: AgentKey, clock: FakeClock
+) -> None:
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as project:
+        sub = await project.agent(AGENT, key).sub_agent("crm", profile="worker", permissions=["mcp:crm.read"])
+        clock.advance(1000)
+        assert await sub.headers("POST", platform.issuer + "/mcp") and tree.minted == 2
