@@ -123,7 +123,7 @@ class _SubAgentState:
     @property
     def send_to(self) -> tuple[str, ...]:
         """See :attr:`authfi.TokenSource.send_to`: AuthFI's origins, as the agent's own token."""
-        return self.agent.send_to
+        return tuple(self.agent.send_to)
 
     def bound_key(self) -> _dpop.DPoPKey | None:
         """The key the token is bound to (the one its parent proved), or ``None`` for a Bearer token."""

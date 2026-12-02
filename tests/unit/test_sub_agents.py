@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import pickle
 from collections.abc import Iterator
@@ -275,3 +276,26 @@ def test_the_fifth_generation_is_the_platforms_refusal(agent: AgentAuth) -> None
 def test_the_request_has_no_run_id_field(agent: AgentAuth) -> None:
     with pytest.raises(TypeError):
         agent.sub_agent("kid", profile="worker", permissions=["mcp:crm.read"], run_id="r")  # type: ignore[call-arg]
+
+
+def test_a_sub_agent_is_one_object_whatever_copies_it_and_says_who_it_is(
+    agent: AgentAuth, platform: AgentPlatform
+) -> None:
+    sub = agent.sub_agent("kid", profile="worker", permissions=["mcp:crm.read"])
+    assert copy.copy(sub) is sub and copy.deepcopy(sub) is sub
+    assert sub.agent_id in repr(sub) and "depth=1" in repr(sub)
+    assert sub.send_to == agent.send_to
+    assert sub.bound_key() is None  # the fake platform issues a Bearer token
+    assert sub.retry_headers("GET", platform.issuer + "/mcp", 200, None, None) is None
+
+
+async def test_a_closed_asyncio_sub_agent_forgets_its_credential(
+    platform: AgentPlatform, tree: Tree, key: AgentKey, clock: FakeClock
+) -> None:
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as project:
+        agent: AsyncAgentAuth = project.agent(AGENT, key)
+        async with await agent.sub_agent("crm", profile="worker", permissions=["mcp:crm.read"]) as sub:
+            assert await sub.token()
+            assert sub.permissions == ("mcp:crm.read",)
+        with pytest.raises(ConfigurationError):
+            await sub.token()
