@@ -50,7 +50,7 @@ class Tree:
             out.append(agent)
         return out
 
-    def _answer(self, child: str, name: str, status: int) -> httpx.Response:
+    def _answer(self, child: str, name: str, status: int, renewal: bool = False) -> httpx.Response:
         self.minted += 1
         chain = self._chain(child)
         token = self.platform.access_token(
@@ -67,12 +67,17 @@ class Tree:
             "capabilities": self.held[child],
             "profile": self.profile_of[child],
             "profile_check": "approved",
-            "cfg_ver": "cfg_7",
+            "cfg_ver": 7,
             "scope": " ".join(self.held[child]),
             "access_token": token,
             "token_type": "Bearer",
             "expires_in": 900,
         }
+        if renewal:
+            # What agent-identity's token route answers: the lineage left unset, no name, no profile, no cfg_ver.
+            for field in ("wimse_id", "name", "profile", "profile_check", "cfg_ver"):
+                del data[field]
+            data.update(parent_agent_id="", root_agent_id="", depth=0, chain=None)
         if self.tamper:
             self.tamper(data)
         return json_response({"data": data}, status=status)
@@ -80,21 +85,21 @@ class Tree:
     def _spawn(self, request: httpx.Request) -> httpx.Response:
         caller = self._caller(request)
         if caller is None or caller not in self.held:
-            return json_response({"error": {"code": "unauthorized", "message": "no"}}, status=401)
+            return json_response({"error": "unauthorized", "error_description": "no"}, status=401)
         body = json.loads(request.content)
         unknown = set(body) - {"name", "profile", "permissions", "audience", "framework"}
         if unknown:
-            return json_response({"error": {"code": "bad_request", "message": "unknown field"}}, status=400)
+            return json_response({"error": "bad_request", "error_description": "unknown field"}, status=400)
         if not body.get("profile"):
-            return json_response({"error": {"code": "ESUBAGENT008", "message": "no profile"}}, status=400)
+            return json_response({"error": "ESUBAGENT008", "error_description": "no profile"}, status=400)
         if body["profile"] not in self.profiles:
-            return json_response({"error": {"code": "ESUBAGENT009", "message": "profile not listed"}}, status=403)
+            return json_response({"error": "ESUBAGENT009", "error_description": "profile not listed"}, status=403)
         if len(self._chain(caller)) >= 4:
-            return json_response({"error": {"code": "ESUBAGENT003", "message": "fifth generation"}}, status=403)
+            return json_response({"error": "ESUBAGENT003", "error_description": "fifth generation"}, status=403)
         missing = [p for p in body["permissions"] if p not in self.held[caller]]
         if missing:
             return json_response(
-                {"error": {"code": "ESUBAGENT002", "message": "a sub-agent cannot hold " + " ".join(missing)}},
+                {"error": "ESUBAGENT002", "error_description": "a sub-agent cannot hold " + " ".join(missing)},
                 status=403,
             )
         child = f"agt_sub{len(self.parent) + 1}"
@@ -110,12 +115,12 @@ class Tree:
         child = request.url.path.split("/")[-2]
         if caller is None or self.parent.get(child) != caller:
             return json_response(
-                {"error": {"code": "ESUBAGENT006", "message": "no such sub-agent of yours"}}, status=403
+                {"error": "ESUBAGENT006", "error_description": "no such sub-agent of yours"}, status=403
             )
         self.renew_bodies.append(json.loads(request.content or b"{}"))
         # What the child holds now is what its parent still holds.
         self.held[child] = [p for p in self.held[child] if p in self.held[caller]]
-        return self._answer(child, child, 200)
+        return self._answer(child, child, 200, renewal=True)
 
 
 @pytest.fixture(scope="module")
@@ -246,7 +251,7 @@ async def test_the_asyncio_agent_makes_the_same_sub_agent(
 
 def test_the_profile_and_its_check_are_on_the_grant(agent: AgentAuth) -> None:
     sub = agent.sub_agent("kid", profile="reviewer", permissions=["mcp:crm.read"])
-    assert (sub.grant.profile, sub.grant.profile_check, sub.grant.cfg_ver) == ("reviewer", "approved", "cfg_7")
+    assert (sub.grant.profile, sub.grant.profile_check, sub.grant.cfg_ver) == ("reviewer", "approved", 7)
 
 
 def test_a_profile_is_required_and_blank_is_refused_before_it_is_sent(

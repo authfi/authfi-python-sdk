@@ -35,6 +35,7 @@ from tests.fake_gateway import ALLOWED, STEP_UP, FakeGateway
 CIBA = "urn:openid:params:grant-type:ciba"
 EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 CHAIN = "urn:authfi:params:oauth:token-type:mandate-chain"
+SUBAGENTS = "/apis/regional/v1/ai/agents/subagents"
 CLOUD_PATH = "/mcp/v1/cloud/credentials"
 #: The gateway's own tool, as ``tools/list`` advertises it.
 CLOUD_TOOL: dict[str, Any] = {
@@ -117,6 +118,10 @@ class AgentGateway(FakeGateway):
         self.cloud_calls: list[dict[str, Any]] = []
         self.cloud_approvals: dict[str, str] = {}
         self.ended: set[str] = set()
+        #: What the registered agent holds, and every sub-agent made so far: id -> {parent, chain, held}.
+        self.agent_holds = ["mcp:crm.read", "mcp:crm.write"]
+        self.subagents: dict[str, dict[str, Any]] = {}
+        self.renewals_of_subagents: list[tuple[str, dict[str, Any]]] = []
         self._cloud_tool = False
         #: The scope a person's CIBA approval grants the agent.
         self.person_scope = "send_email"
@@ -312,6 +317,8 @@ class AgentGateway(FakeGateway):
             return 200, {}, json.dumps({"auth_req_id": "ciba-1", "expires_in": 300, "interval": 1}).encode()
         if path == CLOUD_PATH:
             return self._cloud(headers, body)
+        if path == SUBAGENTS or (path.startswith(SUBAGENTS + "/") and path.endswith("/token")):
+            return self._subagent(path, headers, body)
         run: str | None = None
         if path == "/mcp" or path.startswith("/mcp/"):
             info, refusal = self._credential("POST", path, headers)
@@ -350,6 +357,82 @@ class AgentGateway(FakeGateway):
                     return self._cloud_tool_call(message)
         status, out_headers, out = super()._post(path, headers, body)
         return status, ({**out_headers, "AuthFI-Run-Id": run} if run else out_headers), out
+
+    def _subagent(self, path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+        """agent-identity's sub-agent routes, with the answers it writes: lineage on a spawn, none on a renewal."""
+        info, refusal = self._credential("POST", path, headers)
+        if refusal is not None:
+            return refusal
+        assert info is not None
+        caller = str(info["claims"]["client_id"])
+        jkt = info.get("jkt")
+
+        def refuse(code: str, status: int = 403) -> tuple[int, dict[str, str], bytes]:
+            return status, {}, json.dumps({"error": code, "error_description": code}).encode()
+
+        def answer(
+            child: str, held: list[str], status: int, lineage: dict[str, Any]
+        ) -> tuple[int, dict[str, str], bytes]:
+            token, _ = self._mint(
+                "subagent",
+                child,
+                jkt,
+                subject=child,
+                parent_agent=self.subagents[child]["parent"],
+                agent_chain=self.subagents[child]["chain"],
+            )
+            data = {
+                **lineage,
+                "agent_id": child,
+                "capabilities": held,
+                "scope": " ".join(held),
+                "access_token": token,
+                "token_type": "DPoP" if jkt and self.bind else "Bearer",
+                "expires_in": self.token_lifetime,
+            }
+            return status, {}, json.dumps({"data": data}).encode()
+
+        if path == SUBAGENTS:
+            request: dict[str, Any] = json.loads(body or b"{}")
+            if set(request) - {"name", "profile", "permissions", "audience", "framework"}:
+                return refuse("bad_request", 400)
+            above = self.subagents.get(caller)
+            held = above["held"] if above else self.agent_holds
+            chain: list[str] = [caller, *(above["chain"] if above else [])]
+            if len(chain) > 4:
+                return refuse("ESUBAGENT003")
+            if [p for p in request["permissions"] if p not in held]:
+                return refuse("ESUBAGENT002")
+            child = f"agt_sub{len(self.subagents) + 1}"
+            self.subagents[child] = {"parent": caller, "chain": chain, "held": list(request["permissions"])}
+            lineage: dict[str, Any] = {
+                "wimse_id": f"spiffe://proj.example/ai/agent/{child}",
+                "name": request["name"],
+                "parent_agent_id": caller,
+                "root_agent_id": chain[-1],
+                "depth": len(chain),
+                "chain": chain,
+                "profile": request["profile"],
+                "profile_check": "approved",
+                "cfg_ver": 7,
+            }
+            return answer(child, self.subagents[child]["held"], 201, lineage)
+        child = path.split("/")[-2]
+        if self.subagents.get(child, {}).get("parent") != caller:
+            return refuse("ESUBAGENT006")
+        self.renewals_of_subagents.append((child, json.loads(body or b"{}")))
+        # What `subAgentToken` answers: no lineage, so the wire carries the zero values.
+        return answer(
+            child,
+            self.subagents[child]["held"],
+            200,
+            {
+                "parent_agent_id": "",
+                "root_agent_id": "",
+                "depth": 0,
+                "chain": None,
+            },
+        )
 
     @staticmethod
     def _run_of(info: dict[str, Any]) -> str:

@@ -3,7 +3,7 @@
 ::
 
     agent = af.agent(AGENT_ID, key)
-    with agent.sub_agent("crm lookup", permissions=["mcp:crm.read"]) as crm:
+    with agent.sub_agent("crm lookup", profile="worker", permissions=["mcp:crm.read"]) as crm:
         integration = LangGraphIntegration(crm)      # the sub-agent is the credential: its calls are its own
         ...
 
@@ -29,7 +29,9 @@ from authfi._protocol.ids import link_step_owner
 from authfi._protocol.subagent import (
     SUB_AGENT_PATH,
     SubAgentGrant,
+    SubAgentRenewal,
     parse_sub_agent,
+    parse_sub_agent_renewal,
     sub_agent_request,
     sub_agent_token_request,
 )
@@ -162,7 +164,7 @@ class _SubAgentState:
         if self._closed:
             raise ConfigurationError("this sub-agent is closed: it is not renewed")
 
-    def _take(self, grant: SubAgentGrant) -> None:
+    def _take(self, grant: SubAgentRenewal) -> None:
         self._refuse_closed()
         if grant.agent_id != self.grant.agent_id:
             raise APIError("invalid_response", "a renewal answered for another agent", 0)
@@ -178,7 +180,7 @@ class _SubAgentState:
             capabilities=grant.capabilities,
             profile=self.grant.profile,
             profile_check=self.grant.profile_check,
-            cfg_ver=grant.cfg_ver,
+            cfg_ver=grant.cfg_ver or self.grant.cfg_ver,
             scope=grant.scope,
             access_token=grant.access_token,
             token_type=grant.token_type,
@@ -262,7 +264,7 @@ class SubAgent(_SubAgentState, TokenSource):
         response = self.parent._send_own(  # pyright: ignore[reportPrivateUsage]
             "POST", url, lambda credential: sub_agent_token_request(url, credential, audience=self._audience)
         )
-        self._take(parse_sub_agent(response, "the sub-agent token endpoint"))
+        self._take(parse_sub_agent_renewal(response, self.grant.agent_id))
 
     def _send_own(self, method: str, url: str, build: Callable[[Mapping[str, str]], HttpRequest]) -> HttpResponse:
         """Call AuthFI's own endpoint as this sub-agent (to make one below it)."""
@@ -333,7 +335,7 @@ class AsyncSubAgent(_SubAgentState, AsyncTokenSource):
         response = await self.parent._send_own(  # pyright: ignore[reportPrivateUsage]
             "POST", url, lambda credential: sub_agent_token_request(url, credential, audience=self._audience)
         )
-        self._take(parse_sub_agent(response, "the sub-agent token endpoint"))
+        self._take(parse_sub_agent_renewal(response, self.grant.agent_id))
 
     async def _send_own(self, method: str, url: str, build: Callable[[Mapping[str, str]], HttpRequest]) -> HttpResponse:
         """See :meth:`SubAgent._send_own`."""

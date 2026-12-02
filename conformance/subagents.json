@@ -1,0 +1,1035 @@
+{
+  "description": "AuthFI SDK conformance vectors for sub-agents (`agent.sub_agent`): the request body an SDK sends, the answer to a spawn and the answer to a renewal, as agent-identity writes them (internal/http/agent/subagent.go, `subAgentToken`; `ConfigVer int` is a JSON number, omitted when 0). `refused` is a request the SDK refuses before sending. `expect.valid` false means the SDK raises (an invalid answer, or the platform's refusal when `code` is set); a renewal answer names no lineage on the wire, so none is read from it.",
+  "path": "/apis/regional/v1/ai/agents/subagents",
+  "requests": [
+    {
+      "name": "the minimal request",
+      "call": {
+        "name": "crm lookup",
+        "profile": "worker",
+        "permissions": [
+          "mcp:crm.read"
+        ]
+      },
+      "body": {
+        "name": "crm lookup",
+        "profile": "worker",
+        "permissions": [
+          "mcp:crm.read"
+        ]
+      }
+    },
+    {
+      "name": "every field, trimmed and de-duplicated",
+      "call": {
+        "name": " crm lookup ",
+        "profile": " worker ",
+        "permissions": [
+          "mcp:crm.read",
+          " mcp:crm.read",
+          "mcp:crm.write"
+        ],
+        "audience": "https://api.example/",
+        "framework": "langgraph"
+      },
+      "body": {
+        "name": "crm lookup",
+        "profile": "worker",
+        "permissions": [
+          "mcp:crm.read",
+          "mcp:crm.write"
+        ],
+        "audience": "https://api.example/",
+        "framework": "langgraph"
+      }
+    },
+    {
+      "name": "exactly 64 permissions",
+      "call": {
+        "name": "wide",
+        "profile": "worker",
+        "permissions": [
+          "mcp:t0.read",
+          "mcp:t1.read",
+          "mcp:t2.read",
+          "mcp:t3.read",
+          "mcp:t4.read",
+          "mcp:t5.read",
+          "mcp:t6.read",
+          "mcp:t7.read",
+          "mcp:t8.read",
+          "mcp:t9.read",
+          "mcp:t10.read",
+          "mcp:t11.read",
+          "mcp:t12.read",
+          "mcp:t13.read",
+          "mcp:t14.read",
+          "mcp:t15.read",
+          "mcp:t16.read",
+          "mcp:t17.read",
+          "mcp:t18.read",
+          "mcp:t19.read",
+          "mcp:t20.read",
+          "mcp:t21.read",
+          "mcp:t22.read",
+          "mcp:t23.read",
+          "mcp:t24.read",
+          "mcp:t25.read",
+          "mcp:t26.read",
+          "mcp:t27.read",
+          "mcp:t28.read",
+          "mcp:t29.read",
+          "mcp:t30.read",
+          "mcp:t31.read",
+          "mcp:t32.read",
+          "mcp:t33.read",
+          "mcp:t34.read",
+          "mcp:t35.read",
+          "mcp:t36.read",
+          "mcp:t37.read",
+          "mcp:t38.read",
+          "mcp:t39.read",
+          "mcp:t40.read",
+          "mcp:t41.read",
+          "mcp:t42.read",
+          "mcp:t43.read",
+          "mcp:t44.read",
+          "mcp:t45.read",
+          "mcp:t46.read",
+          "mcp:t47.read",
+          "mcp:t48.read",
+          "mcp:t49.read",
+          "mcp:t50.read",
+          "mcp:t51.read",
+          "mcp:t52.read",
+          "mcp:t53.read",
+          "mcp:t54.read",
+          "mcp:t55.read",
+          "mcp:t56.read",
+          "mcp:t57.read",
+          "mcp:t58.read",
+          "mcp:t59.read",
+          "mcp:t60.read",
+          "mcp:t61.read",
+          "mcp:t62.read",
+          "mcp:t63.read"
+        ]
+      },
+      "body": {
+        "name": "wide",
+        "profile": "worker",
+        "permissions": [
+          "mcp:t0.read",
+          "mcp:t1.read",
+          "mcp:t2.read",
+          "mcp:t3.read",
+          "mcp:t4.read",
+          "mcp:t5.read",
+          "mcp:t6.read",
+          "mcp:t7.read",
+          "mcp:t8.read",
+          "mcp:t9.read",
+          "mcp:t10.read",
+          "mcp:t11.read",
+          "mcp:t12.read",
+          "mcp:t13.read",
+          "mcp:t14.read",
+          "mcp:t15.read",
+          "mcp:t16.read",
+          "mcp:t17.read",
+          "mcp:t18.read",
+          "mcp:t19.read",
+          "mcp:t20.read",
+          "mcp:t21.read",
+          "mcp:t22.read",
+          "mcp:t23.read",
+          "mcp:t24.read",
+          "mcp:t25.read",
+          "mcp:t26.read",
+          "mcp:t27.read",
+          "mcp:t28.read",
+          "mcp:t29.read",
+          "mcp:t30.read",
+          "mcp:t31.read",
+          "mcp:t32.read",
+          "mcp:t33.read",
+          "mcp:t34.read",
+          "mcp:t35.read",
+          "mcp:t36.read",
+          "mcp:t37.read",
+          "mcp:t38.read",
+          "mcp:t39.read",
+          "mcp:t40.read",
+          "mcp:t41.read",
+          "mcp:t42.read",
+          "mcp:t43.read",
+          "mcp:t44.read",
+          "mcp:t45.read",
+          "mcp:t46.read",
+          "mcp:t47.read",
+          "mcp:t48.read",
+          "mcp:t49.read",
+          "mcp:t50.read",
+          "mcp:t51.read",
+          "mcp:t52.read",
+          "mcp:t53.read",
+          "mcp:t54.read",
+          "mcp:t55.read",
+          "mcp:t56.read",
+          "mcp:t57.read",
+          "mcp:t58.read",
+          "mcp:t59.read",
+          "mcp:t60.read",
+          "mcp:t61.read",
+          "mcp:t62.read",
+          "mcp:t63.read"
+        ]
+      }
+    },
+    {
+      "name": "65 permissions",
+      "call": {
+        "name": "wide",
+        "profile": "worker",
+        "permissions": [
+          "mcp:t0.read",
+          "mcp:t1.read",
+          "mcp:t2.read",
+          "mcp:t3.read",
+          "mcp:t4.read",
+          "mcp:t5.read",
+          "mcp:t6.read",
+          "mcp:t7.read",
+          "mcp:t8.read",
+          "mcp:t9.read",
+          "mcp:t10.read",
+          "mcp:t11.read",
+          "mcp:t12.read",
+          "mcp:t13.read",
+          "mcp:t14.read",
+          "mcp:t15.read",
+          "mcp:t16.read",
+          "mcp:t17.read",
+          "mcp:t18.read",
+          "mcp:t19.read",
+          "mcp:t20.read",
+          "mcp:t21.read",
+          "mcp:t22.read",
+          "mcp:t23.read",
+          "mcp:t24.read",
+          "mcp:t25.read",
+          "mcp:t26.read",
+          "mcp:t27.read",
+          "mcp:t28.read",
+          "mcp:t29.read",
+          "mcp:t30.read",
+          "mcp:t31.read",
+          "mcp:t32.read",
+          "mcp:t33.read",
+          "mcp:t34.read",
+          "mcp:t35.read",
+          "mcp:t36.read",
+          "mcp:t37.read",
+          "mcp:t38.read",
+          "mcp:t39.read",
+          "mcp:t40.read",
+          "mcp:t41.read",
+          "mcp:t42.read",
+          "mcp:t43.read",
+          "mcp:t44.read",
+          "mcp:t45.read",
+          "mcp:t46.read",
+          "mcp:t47.read",
+          "mcp:t48.read",
+          "mcp:t49.read",
+          "mcp:t50.read",
+          "mcp:t51.read",
+          "mcp:t52.read",
+          "mcp:t53.read",
+          "mcp:t54.read",
+          "mcp:t55.read",
+          "mcp:t56.read",
+          "mcp:t57.read",
+          "mcp:t58.read",
+          "mcp:t59.read",
+          "mcp:t60.read",
+          "mcp:t61.read",
+          "mcp:t62.read",
+          "mcp:t63.read",
+          "mcp:t64.read"
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "no profile",
+      "call": {
+        "name": "x",
+        "profile": "  ",
+        "permissions": [
+          "mcp:crm.read"
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "no name",
+      "call": {
+        "name": " ",
+        "profile": "worker",
+        "permissions": [
+          "mcp:crm.read"
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "no permission",
+      "call": {
+        "name": "x",
+        "profile": "worker",
+        "permissions": []
+      },
+      "refused": true
+    },
+    {
+      "name": "a permission with a space",
+      "call": {
+        "name": "x",
+        "profile": "worker",
+        "permissions": [
+          "mcp:crm read"
+        ]
+      },
+      "refused": true
+    }
+  ],
+  "spawn_answers": [
+    {
+      "name": "a first-generation sub-agent",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "chain": [
+            "agt_root"
+          ],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": 7,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": true,
+        "agent_id": "agt_sub1",
+        "parent_agent_id": "agt_root",
+        "root_agent_id": "agt_root",
+        "depth": 1,
+        "chain": [
+          "agt_root"
+        ],
+        "capabilities": [
+          "mcp:crm.read"
+        ],
+        "profile": "worker",
+        "profile_check": "approved",
+        "cfg_ver": 7,
+        "scope": "mcp:crm.read",
+        "expires_in": 900
+      }
+    },
+    {
+      "name": "a grandchild",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub2",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_sub1",
+          "root_agent_id": "agt_root",
+          "depth": 2,
+          "chain": [
+            "agt_sub1",
+            "agt_root"
+          ],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": 7,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": true,
+        "agent_id": "agt_sub2",
+        "parent_agent_id": "agt_sub1",
+        "root_agent_id": "agt_root",
+        "depth": 2,
+        "chain": [
+          "agt_sub1",
+          "agt_root"
+        ],
+        "capabilities": [
+          "mcp:crm.read"
+        ],
+        "profile": "worker",
+        "profile_check": "approved",
+        "cfg_ver": 7,
+        "scope": "mcp:crm.read",
+        "expires_in": 900
+      }
+    },
+    {
+      "name": "no cfg_ver (omitted when 0)",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "chain": [
+            "agt_root"
+          ],
+          "profile": "worker",
+          "profile_check": "skipped_no_approved_version",
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": true,
+        "agent_id": "agt_sub1",
+        "parent_agent_id": "agt_root",
+        "root_agent_id": "agt_root",
+        "depth": 1,
+        "chain": [
+          "agt_root"
+        ],
+        "capabilities": [
+          "mcp:crm.read"
+        ],
+        "profile": "worker",
+        "profile_check": "skipped_no_approved_version",
+        "cfg_ver": 0,
+        "scope": "mcp:crm.read",
+        "expires_in": 900
+      }
+    },
+    {
+      "name": "cfg_ver as text",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "chain": [
+            "agt_root"
+          ],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": "cfg_7",
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "cfg_ver as numeric text",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "chain": [
+            "agt_root"
+          ],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": "7",
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "the renewal answer fed to a spawn: no lineage",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "parent_agent_id": "",
+          "root_agent_id": "",
+          "depth": 0,
+          "chain": null,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.renewed",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "no chain",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": 7,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "an empty chain",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "chain": [],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": 7,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "a chain that does not start at the parent",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "chain": [
+            "agt_other"
+          ],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": 7,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "depth 0",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 0,
+          "chain": [
+            "agt_root"
+          ],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": 7,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "an identity equal to its parent's",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_root",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "chain": [
+            "agt_root"
+          ],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": 7,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "no capabilities",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "chain": [
+            "agt_root"
+          ],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": 7,
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "expires_in 0",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "chain": [
+            "agt_root"
+          ],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": 7,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": 0
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "expires_in as text",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "chain": [
+            "agt_root"
+          ],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": 7,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.spawned",
+          "token_type": "DPoP",
+          "expires_in": "900"
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "no token",
+      "status": 201,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "wimse_id": "spiffe://proj.example/ai/agent/agt_sub1",
+          "name": "crm lookup",
+          "parent_agent_id": "agt_root",
+          "root_agent_id": "agt_root",
+          "depth": 1,
+          "chain": [
+            "agt_root"
+          ],
+          "profile": "worker",
+          "profile_check": "approved",
+          "cfg_ver": 7,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "a request wider than the parent holds",
+      "status": 403,
+      "body": {
+        "error": "ESUBAGENT002",
+        "error_description": "a sub-agent cannot hold mcp:billing.refund"
+      },
+      "expect": {
+        "valid": false,
+        "code": "ESUBAGENT002"
+      }
+    },
+    {
+      "name": "a fifth generation",
+      "status": 403,
+      "body": {
+        "error": "ESUBAGENT003",
+        "error_description": "a fifth generation"
+      },
+      "expect": {
+        "valid": false,
+        "code": "ESUBAGENT003"
+      }
+    }
+  ],
+  "renewal_answers": [
+    {
+      "name": "the answer the platform gives: no lineage, no cfg_ver",
+      "agent_id": "agt_sub1",
+      "status": 200,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "parent_agent_id": "",
+          "root_agent_id": "",
+          "depth": 0,
+          "chain": null,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.renewed",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": true,
+        "capabilities": [
+          "mcp:crm.read"
+        ],
+        "cfg_ver": 0,
+        "scope": "mcp:crm.read",
+        "token_type": "DPoP",
+        "expires_in": 900
+      }
+    },
+    {
+      "name": "a renewal that names a cfg_ver",
+      "agent_id": "agt_sub1",
+      "status": 200,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "parent_agent_id": "",
+          "root_agent_id": "",
+          "depth": 0,
+          "chain": null,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.renewed",
+          "token_type": "DPoP",
+          "expires_in": 900,
+          "cfg_ver": 8
+        }
+      },
+      "expect": {
+        "valid": true,
+        "capabilities": [
+          "mcp:crm.read"
+        ],
+        "cfg_ver": 8,
+        "scope": "mcp:crm.read",
+        "token_type": "DPoP",
+        "expires_in": 900
+      }
+    },
+    {
+      "name": "what the parent lost is not in the renewal",
+      "agent_id": "agt_sub1",
+      "status": 200,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "parent_agent_id": "",
+          "root_agent_id": "",
+          "depth": 0,
+          "chain": null,
+          "capabilities": [],
+          "scope": "",
+          "access_token": "tok.renewed",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": true,
+        "capabilities": [],
+        "cfg_ver": 0,
+        "scope": "",
+        "token_type": "DPoP",
+        "expires_in": 900
+      }
+    },
+    {
+      "name": "an answer for another agent",
+      "agent_id": "agt_sub1",
+      "status": 200,
+      "body": {
+        "data": {
+          "agent_id": "agt_other",
+          "parent_agent_id": "",
+          "root_agent_id": "",
+          "depth": 0,
+          "chain": null,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.renewed",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "cfg_ver as text",
+      "agent_id": "agt_sub1",
+      "status": 200,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "parent_agent_id": "",
+          "root_agent_id": "",
+          "depth": 0,
+          "chain": null,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.renewed",
+          "token_type": "DPoP",
+          "expires_in": 900,
+          "cfg_ver": "cfg_8"
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "no positive expires_in",
+      "agent_id": "agt_sub1",
+      "status": 200,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "parent_agent_id": "",
+          "root_agent_id": "",
+          "depth": 0,
+          "chain": null,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "access_token": "tok.renewed",
+          "token_type": "DPoP",
+          "expires_in": 0
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "no token",
+      "agent_id": "agt_sub1",
+      "status": 200,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "parent_agent_id": "",
+          "root_agent_id": "",
+          "depth": 0,
+          "chain": null,
+          "capabilities": [
+            "mcp:crm.read"
+          ],
+          "scope": "mcp:crm.read",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "no capabilities",
+      "agent_id": "agt_sub1",
+      "status": 200,
+      "body": {
+        "data": {
+          "agent_id": "agt_sub1",
+          "parent_agent_id": "",
+          "root_agent_id": "",
+          "depth": 0,
+          "chain": null,
+          "scope": "mcp:crm.read",
+          "access_token": "tok.renewed",
+          "token_type": "DPoP",
+          "expires_in": 900
+        }
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "name": "a sub-agent that is not the caller's",
+      "agent_id": "agt_sub1",
+      "status": 403,
+      "body": {
+        "error": "ESUBAGENT006",
+        "error_description": "no such sub-agent of yours"
+      },
+      "expect": {
+        "valid": false,
+        "code": "ESUBAGENT006"
+      }
+    }
+  ]
+}
