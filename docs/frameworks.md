@@ -496,3 +496,25 @@ Pydantic AI and LangChain agents keep it in memory: save `held()` beside the run
 the new process, so it resumes the call the person decided instead of raising a second approval. A project that
 binds approvals to the run (`resume_binding` `run`, the default) answers a resumed call with "approval was raised by
 another run of this agent"; the model then reads `approval_other_run` and that the call must be raised again.
+
+## Sub-agents with an identity of their own
+
+A framework's sub-agent (a LangGraph subgraph, a CrewAI crew member, an OpenAI Agents handoff target, a Claude Agent SDK
+subagent) calls as its parent unless you give it a credential of its own. Make one with `agent.sub_agent(name,
+profile=..., permissions=[...])` and give it to the adapter that runs that part, in the agent's place, the way a task is:
+
+```python
+with agent.sub_agent("crm lookup", profile="researcher", permissions=["mcp:crm.read"], framework="langgraph") as crm:
+    integration = LangGraphIntegration(crm)   # the subgraph's calls are the sub-agent's, held to what it holds
+```
+
+The sub-agent has its own agent id (`crm.agent_id`) and WIMSE id (`crm.wimse_id`), so the console draws it under its
+parent and the audit tape records which part of the run did what. It holds only what its parent holds: asking for more
+raises `APIError` with the code `ESUBAGENT002` and nothing is made. A sub-agent can make sub-agents the same way, up to
+four generations (a fifth is `ESUBAGENT003`).
+
+`profile` names a profile in the registered agent's approved configuration. One that version does not list is refused
+(`ESUBAGENT009`) unless an observation window is open; `crm.grant.profile_check` says which happened (`approved`,
+`observed` or `skipped_no_approved_version`). Sub-agents are off for a project until its owner turns the setting on
+(`ESUBAGENT011`).
+

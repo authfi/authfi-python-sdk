@@ -40,6 +40,15 @@ machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md
   instance's own access token as the actor (`actor_token_type` the access-token type) in place of a client assertion, which an
   instance holds no key to sign, and the task is held by the instance's own key, the one that signs the request's proof.
   Before this a bound agent, the only kind that can be registered, raised `instance_assertion` when it asked for a task.
+- `agent.sub_agent(name, profile=..., permissions=[...])` (and `await agent.sub_agent(...)` on the asyncio agent) makes a sub-agent: an
+  agent of its own, with an agent id and a WIMSE id the console and the audit tape name, so every call it makes is its own
+  and not its parent's. It is a credential like a task: give it to an adapter in the agent's place, use it as
+  `with agent.sub_agent(...) as sub:`, and leaving the block forgets it. It holds no key, so only its parent can get a
+  token for it, and it holds only what its parent holds: a request for more raises `APIError` with the code
+  `ESUBAGENT002` and nothing is made. Its token is renewed from what the parent holds at that moment. A sub-agent can make
+  sub-agents the same way, up to four generations below the registered agent. `profile` is required: a profile in the registered agent's approved
+  configuration, checked by the platform (`grant.profile_check`). `framework=` is recorded with it. Needs agent-identity
+  with sub-agents on, per project.
 - `authfi login`, `authfi token --resource llm` and `authfi logout` give a person Claude Code's credential for the
   project's `/llm` door (`pip install "authfi[login]"`). The login registers a public client once per machine (RFC 7591),
   signs in with the code flow, PKCE S256 and a one-shot loopback listener (RFC 8252), and asks for `resource=<issuer>/llm`
