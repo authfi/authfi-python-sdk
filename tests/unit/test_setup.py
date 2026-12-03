@@ -420,3 +420,68 @@ def test_only_names_the_tools_to_set_up(home: Path, config: Path) -> None:
     results = apply(context(home, Programs("claude", "codex", "opencode")), config, only=[CODEX])
     assert list(results) == [CODEX]
     assert not (home / ".claude").exists()
+
+
+# --- review fixes ------------------------------------------------------------------------------------------
+
+
+def test_a_settings_file_that_is_a_link_stays_a_link_and_its_target_is_what_changes(home: Path, config: Path) -> None:
+    target = home / "dotfiles" / "claude-settings.json"
+    original = write_json(target, {"model": "opus"})
+    link = home / ".claude" / "settings.json"
+    link.parent.mkdir()
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("this machine cannot make symbolic links")
+    ctx = context(home, Programs("claude"))
+    apply(ctx, config)
+    assert link.is_symlink() and json.loads(target.read_text(encoding="utf-8"))["apiKeyHelper"] == HELPER
+    _setup.undo(ctx, config, ISSUER)
+    assert link.is_symlink() and target.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "previous",
+    [
+        "echo sk-ant-api03-DO-NOT-COPY",
+        "curl -H 'Authorization: Bearer abcdef0123456789' https://x.example/token",
+        "TOKEN=abcdef0123456789 /usr/bin/helper",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0",
+    ],
+)
+def test_a_previous_value_that_holds_a_credential_is_never_copied_so_the_tool_is_skipped(
+    home: Path, config: Path, previous: str
+) -> None:
+    path = home / ".claude" / "settings.json"
+    original = write_json(path, {"apiKeyHelper": previous})
+    results = apply(context(home, Programs("claude")), config)
+    assert results[CLAUDE_CODE].status == "skipped"
+    assert "apiKeyHelper" in results[CLAUDE_CODE].lines[0] and previous not in results[CLAUDE_CODE].lines[0]
+    assert path.read_bytes() == original
+    assert not (config / "setup.json").exists()
+
+
+def test_a_previous_url_with_a_password_is_never_copied(home: Path, config: Path) -> None:
+    path = home / ".claude" / "settings.json"
+    original = write_json(path, {"env": {"ANTHROPIC_BASE_URL": "https://user:hunter2hunter2@proxy.example/v1"}})
+    results = apply(context(home, Programs("claude")), config)
+    assert results[CLAUDE_CODE].status == "skipped" and path.read_bytes() == original
+
+
+def test_the_journal_holds_only_plain_previous_values(home: Path, config: Path) -> None:
+    write_json(home / ".claude" / "settings.json", {"apiKeyHelper": "/their/helper"})
+    apply(context(home, Programs("claude")), config)
+    assert "/their/helper" in (config / "setup.json").read_text(encoding="utf-8")
+
+
+def test_a_repeated_key_in_a_settings_file_is_refused_because_a_rewrite_would_drop_one(
+    home: Path, config: Path
+) -> None:
+    path = home / ".claude" / "settings.json"
+    path.parent.mkdir()
+    path.write_text('{"model": "opus", "model": "sonnet"}', encoding="utf-8")
+    before = path.read_bytes()
+    results = apply(context(home, Programs("claude")), config)
+    assert results[CLAUDE_CODE].status == "skipped"
+    assert path.read_bytes() == before
