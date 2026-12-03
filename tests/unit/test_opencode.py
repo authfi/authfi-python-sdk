@@ -239,3 +239,9 @@ async def test_a_request_without_the_key_is_refused_before_its_body_is_read() ->
     finally:
         await proxy.aclose()
         await gateway.aclose()
+
+
+def test_an_empty_key_is_refused_at_construction_because_it_would_admit_every_request() -> None:
+    gateway = opencode.PersonGateway(ISSUER, lambda: "t", transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    with pytest.raises(ValueError, match="empty"):
+        ModelProxy(cast("Any", gateway), on_refused=lambda _r: None, on_run=lambda _r: None, api="openai", api_key="")
