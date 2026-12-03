@@ -885,7 +885,7 @@ def _granted_models(rt: Runtime, issuer: str, access: Secret) -> list[str] | Non
     if response.status_code == 403:
         rt.out(
             "the project does not let people use their own tools at /llm yet: ask your administrator to turn on "
-            "People's own tools (AI Gateway > Connect)"
+            "People's own tools (AI > Models, Connect tab)"
         )
         return None
     if response.status_code != 200:
