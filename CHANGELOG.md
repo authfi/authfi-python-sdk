@@ -52,6 +52,12 @@ machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md
 
 ### Added
 
+- `authfi login` sets up every coding tool installed on the machine in one step: Claude Code (`apiKeyHelper`, `ANTHROPIC_BASE_URL`,
+  `claude mcp add`), Codex (`model_provider` with `auth.command`, `mcp_servers`) and OpenCode (provider and remote MCP
+  server), each pointed at the project's `/llm` and `/mcp` with `authfi token` as its credential command and no stored
+  key. `authfi logout` takes it back and restores the person's previous settings. `--tool` and `--no-setup` choose what is
+  set up; `authfi opencode` starts OpenCode behind a loopback proxy that adds the signed-in person's token. It tells the
+  person when no model is granted to them. See [docs/coding-tools.md](docs/coding-tools.md).
 - `Gateway.realtime_url` and `Gateway.realtime_headers()` (and the async gateway's): the headers for the Realtime
   door's WebSocket upgrade, a DPoP proof for the `GET` when the token is bound to the process's key, Bearer when it is not.
 - `Task.hand_over(to=<thumbprint>)` and `AgentAuth.take_over(...)` (and `AsyncAgentAuth.take_over`) give a whole task to
