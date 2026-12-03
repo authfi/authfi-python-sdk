@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -211,6 +212,30 @@ async def test_the_proxy_listens_on_the_loopback_interface_only_on_a_port_of_the
         assert server is not None
         hosts = {sock.getsockname()[0] for sock in server.sockets}
         assert hosts == {"127.0.0.1"}
+    finally:
+        await proxy.aclose()
+        await gateway.aclose()
+
+
+async def test_a_request_without_the_key_is_refused_before_its_body_is_read() -> None:
+    gateway = opencode.PersonGateway(ISSUER, lambda: "t", transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    proxy = ModelProxy(
+        cast("Any", gateway), on_refused=lambda _r: None, on_run=lambda _r: None, api="openai", api_key="k"
+    )
+    try:
+        base = await proxy.start()
+        host, port = base.split("//")[1].split("/")[0].split(":")
+        path = "/" + base.split("/", 3)[3] + "/v1/chat/completions"
+        reader, writer = await asyncio.open_connection(host, int(port))
+        # a large body is announced and never sent: a proxy that waited for it would hang until its own timeout
+        writer.write(
+            f"POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+            "Content-Length: 5000000\r\n\r\n".encode()
+        )
+        await writer.drain()
+        answer = await asyncio.wait_for(reader.readline(), timeout=3)
+        assert b" 401 " in answer, answer
+        writer.close()
     finally:
         await proxy.aclose()
         await gateway.aclose()
