@@ -437,7 +437,7 @@ class AuthFIModel(LitellmModel):
 
     async def _with_token(self, settings: ModelSettings, input: Any) -> ModelSettings:
         url = self.gateway.model_base_url("anthropic") + "/v1/messages"
-        headers = {**(settings.extra_headers or {}), **(await self.gateway.source.headers("POST", url))}
+        headers = {**(settings.extra_headers or {}), **(await self.gateway.headers("POST", url))}
         add_mark(
             headers, responses_input_is_untrusted(input)
         )  # LiteLLM's own client says nothing of where input came from

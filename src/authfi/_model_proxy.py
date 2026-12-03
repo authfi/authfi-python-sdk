@@ -327,7 +327,7 @@ class ModelProxy:
                 10 if offered else 20, "the model proxy does not forward %s %r", method, route[:64]
             )
             raise _BadRequest(404, "not offered through the AuthFI gateway" if offered else "not found")
-        return self._gateway.mcp_url + route + ("?" + query if query else "")
+        return self._gateway.llm_url + route + ("?" + query if query else "")
 
     async def _forward(
         self, writer: asyncio.StreamWriter, method: str, url: str, headers: list[tuple[str, str]], body: bytes
