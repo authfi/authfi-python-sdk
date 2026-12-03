@@ -161,6 +161,7 @@ class Journal:
 
 def _write_atomic(path: Path, text: str, *, mode: int | None = None) -> None:
     """Write ``text`` beside ``path`` and move it over; the file keeps its permissions unless ``mode`` is given."""
+    path = path.resolve()  # a settings file that is a link to a dotfiles repository stays a link
     existing = None
     with contextlib.suppress(OSError):
         existing = path.stat().st_mode & 0o777
@@ -215,6 +216,16 @@ def detect(ctx: Context) -> list[str]:
 # --- JSON settings ------------------------------------------------------------------------------------------
 
 
+def _no_duplicate_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An object whose member names are all different; a repeated name would be silently dropped on rewrite."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate member {key!r}")
+        out[key] = value
+    return out
+
+
 def _read_json_object(path: Path) -> dict[str, Any]:
     """The JSON object in ``path``; empty when the file does not exist; :class:`_Refused` when it cannot be trusted."""
     try:
@@ -226,11 +237,11 @@ def _read_json_object(path: Path) -> dict[str, Any]:
     if not raw.strip():
         return {}
     try:
-        data: Any = json.loads(raw)
+        data: Any = json.loads(raw, object_pairs_hook=_no_duplicate_members)
     except ValueError as exc:
         raise _Refused(
-            f"{path} is not valid JSON (a comment or a trailing comma?), so it was left alone; fix it and run "
-            "authfi login again"
+            f"{path} is not valid JSON (a comment, a trailing comma or a repeated key?), so it was left alone; fix "
+            "it and run authfi login again"
         ) from exc
     if not isinstance(data, dict):
         raise _Refused(f"{path} is not a JSON object, so it was left alone")
@@ -296,6 +307,21 @@ def _delete(data: dict[str, Any], dotted: str) -> None:
         chain[depth - 1].pop(parts[depth - 1], None)
 
 
+_SECRET_SHAPES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"),  # provider API keys
+    re.compile(r"\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),  # a JWT
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat|xox[abp]|AKIA)[A-Za-z0-9_-]{8,}"),
+    re.compile(r"://[^/\s:@]+:[^/\s@]+@"),  # a password in a URL
+    re.compile(r"(?i)(?:api[_-]?key|token|secret|password)\s*[=:]\s*\S{8,}"),
+)
+
+
+def _looks_secret(value: object) -> bool:
+    """Whether ``value`` seems to carry a credential, so it is never copied into the journal."""
+    return isinstance(value, str) and any(shape.search(value) for shape in _SECRET_SHAPES)
+
+
 def _set_keys(
     path: Path, wanted: Mapping[str, Any], earlier: Mapping[str, Any], *, replace: bool = True
 ) -> dict[str, Any]:
@@ -315,6 +341,11 @@ def _set_keys(
         else:
             if had and not replace:
                 raise _Refused(f"{path} already has {key} of its own, so it was left alone")
+            if had and _looks_secret(current):
+                raise _Refused(
+                    f"{key} in {path} seems to hold a credential, which would have to be copied to be restored; "
+                    "move it out of the settings, then run authfi login again"
+                )
             record[key] = {"had": had, "previous": current if had else None, "wrote": value}
         _set(data, key, value)
     _write_json(path, data)
