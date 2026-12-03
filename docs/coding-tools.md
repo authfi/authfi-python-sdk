@@ -31,8 +31,9 @@ models you may use: claude-sonnet-5-5, gpt-5
 OpenCode has no command that prints a credential, so start it with `authfi opencode`: it runs OpenCode behind a
 loopback proxy that adds your token to each model call. The token never enters OpenCode's environment.
 
-The proxy answers any program OpenCode starts, because the address and its per-run secret are in their environment: for the
-run, those programs can use your model access, within what the project grants you. It stops when OpenCode exits.
+The proxy listens on `127.0.0.1` on a random port and answers only a request that carries a key made for that run, so no
+other program on the computer can use your access. The key is OpenCode's API key for the run, and the access it gives lasts
+for that OpenCode run: the proxy closes when OpenCode exits.
 
 `--tool claude-code|codex|opencode` (repeatable) sets up only the tools you name. `--no-setup` signs in and leaves every
 tool as it is.
