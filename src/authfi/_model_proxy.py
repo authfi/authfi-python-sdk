@@ -194,6 +194,8 @@ class ModelProxy:
         self._on_refused = on_refused
         self._on_run = on_run
         self._secret = secrets.token_urlsafe(24)
+        if api_key is not None and not api_key:
+            raise ValueError("api_key is empty: an empty key would admit every request")
         self._key = api_key
         self._server: asyncio.Server | None = None
         self._base_url: str | None = None
