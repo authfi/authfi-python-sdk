@@ -5,14 +5,16 @@
     authfi opencode [-- ARGS]
 
 OpenCode has no command that prints a credential, so it cannot be given ``authfi token`` the way Claude Code and
-Codex are. This starts it behind the loopback model proxy instead: OpenCode is given a placeholder key and the
-proxy's address (the two variables ``authfi login`` wrote into its provider), and every model call leaves this
-process with the person's own access token, renewed as it nears expiry. The token never enters OpenCode's
-environment, its files or the programs it runs.
+Codex are. This starts it behind the loopback model proxy instead: OpenCode is given the proxy's address and a
+random key made for this run (the two variables ``authfi login`` wrote into its provider), and every model call leaves
+this process with the person's own access token, renewed as it nears expiry. The proxy listens on 127.0.0.1 on a random
+port, answers only a request that presents the run's key (compared in constant time), and closes when OpenCode exits, so
+another program on the computer cannot borrow the person's access. The token itself never enters OpenCode's
+environment or files; the key does, so a program OpenCode starts can use the access for that run.
 
 The proxy is the one :mod:`authfi.launcher` uses: it forwards ``POST /v1/chat/completions`` and
-``POST /v1/responses`` and nothing else, under a secret this process made for the run, and drops whatever credential
-the caller sends.
+``POST /v1/responses`` and nothing else, under a secret this process made for the run, and drops the key and any other
+credential the caller sends.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import secrets
 import sys
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from types import SimpleNamespace
@@ -31,7 +34,6 @@ import httpx
 from authfi import _launch, _login, _setup
 from authfi._model_proxy import ModelProxy
 from authfi.errors import AuthFIError, ConfigurationError, GatewayTokenRefused
-from authfi.launcher import PLACEHOLDER_KEY
 
 __all__ = ["PersonGateway", "child_environment", "command", "run"]
 
@@ -87,9 +89,9 @@ class PersonGateway:
         await self._client.aclose()
 
 
-def child_environment(base: Mapping[str, str], proxy_url: str) -> tuple[dict[str, str], list[str]]:
+def child_environment(base: Mapping[str, str], proxy_url: str, key: str) -> tuple[dict[str, str], list[str]]:
     """OpenCode's environment, and the names of the person's own variables that this one replaces."""
-    given = {_setup.OPENCODE_BASE_URL_VARIABLE: proxy_url + "/v1", _setup.OPENCODE_KEY_VARIABLE: PLACEHOLDER_KEY}
+    given = {_setup.OPENCODE_BASE_URL_VARIABLE: proxy_url + "/v1", _setup.OPENCODE_KEY_VARIABLE: key}
     ours = {name.upper() for name in given}
     overridden = sorted(name for name in base if name.upper() in ours and base[name])
     env = {n: v for n, v in base.items() if n.upper() not in ours and not n.upper().startswith("AUTHFI_")}
@@ -123,10 +125,13 @@ async def run(
     token()  # not signed in, or a refusal, is said before anything starts
     gateway = PersonGateway(project, token, transport=transport)
     refused: list[GatewayTokenRefused] = []
-    proxy = ModelProxy(cast("Any", gateway), on_refused=refused.append, on_run=lambda _run: None, api="openai")
+    key = secrets.token_urlsafe(32)  # the run's own API key: only a caller that holds it is served
+    proxy = ModelProxy(
+        cast("Any", gateway), on_refused=refused.append, on_run=lambda _run: None, api="openai", api_key=key
+    )
     try:
         proxy_url = await proxy.start()
-        child, overridden = child_environment(dict(rt.env), proxy_url)
+        child, overridden = child_environment(dict(rt.env), proxy_url, key)
         if overridden:
             say(f"authfi: {', '.join(overridden)} is set; OpenCode is given the AuthFI gateway's value instead")
         code = await (spawn or _launch.spawn)([binary, *args], child)
