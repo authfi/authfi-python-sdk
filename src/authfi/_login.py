@@ -45,7 +45,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 import httpx
 
-from authfi import _bus
+from authfi import _bus, _setup
 from authfi._protocol.register import parse_registration, registration_request
 from authfi._protocol.verify import unverified_claims
 from authfi.client import AuthFI
@@ -645,9 +645,23 @@ class Runtime:
     open_browser: Opener = webbrowser.open
     out: Callable[[str], None] = print
     err: Callable[[str], None] = lambda text: print(text, file=sys.stderr)
+    #: The person's home directory, where the coding tools keep their settings; the environment's by default.
+    home: Path | None = None
+    #: Find a program and run one; ``None`` is :func:`authfi._setup.find` and :func:`authfi._setup.run_process`.
+    which: Callable[[str], str | None] | None = None
+    run: Callable[[Sequence[str]], tuple[int, str]] | None = None
 
     def config(self) -> Config:
         return Config(config_dir(self.env))
+
+    def tools(self) -> _setup.Context:
+        """Where the coding tools' settings are and how to run them (:mod:`authfi._setup`)."""
+        return _setup.Context(
+            home=self.home if self.home is not None else _setup.home_of(self.env),
+            env=self.env,
+            which=self.which or _setup.find,
+            run=self.run or _setup.run_process,
+        )
 
 
 def _state_key() -> Secret:
@@ -773,8 +787,13 @@ def login(
     timeout: float = CALLBACK_TIMEOUT,
     allow_proxies: Sequence[str] = (),
     allow_env: Sequence[str] = (),
+    setup: bool = True,
+    tools: Sequence[str] = (),
 ) -> int:
     """Sign the person in for the project's ``/llm`` door and keep the refresh token in the credential store.
+
+    Then each coding tool installed here (or each of ``tools``) is pointed at the project's two doors with
+    ``authfi token`` as its credential command (:mod:`authfi._setup`), unless ``setup`` is false.
 
     A stored client the server no longer knows (``invalid_client``) is registered again once, and the sign-in
     repeated; a second refusal is the answer.
@@ -812,8 +831,74 @@ def login(
         _store_access(rt, key, tokens)
         config.save(issuer, client_id=client_id, alias=typed, allow_proxies=allowed_proxies, allow_env=allowed_env)
     rt.out(f"signed in to {issuer} as {signed_in.user.sub}")
-    rt.out(f'set this in Claude Code\'s settings: "apiKeyHelper": {json.dumps(helper_command())}')
-    return 0
+    if not setup:
+        rt.out(f'set this in Claude Code\'s settings: "apiKeyHelper": {json.dumps(helper_command())}')
+        return 0
+    return _set_up_tools(rt, config, issuer, tokens.access_token, tools)
+
+
+def _set_up_tools(rt: Runtime, config: Config, issuer: str, access: Secret, only: Sequence[str]) -> int:
+    """Point the installed coding tools at ``issuer``, say what was done, and say what the person still needs."""
+    args = ["-I", "-m", "authfi", "token", "--resource", "llm"]
+    models = _granted_models(rt, issuer, access)
+    with file_lock(config.directory / LOCK_NAME):
+        results = _setup.apply(
+            rt.tools(),
+            config.directory,
+            issuer,
+            helper=helper_command(),
+            helper_args=args,
+            only=only,
+            models=models or (),
+        )
+    if not results:
+        rt.out("no coding tool was found here (Claude Code, Codex, OpenCode); install one and run authfi login again")
+    for result in results:
+        rt.out(f"{result.tool}: {result.status}")
+        for line in result.lines:
+            rt.out(f"  {line}")
+    if not any(r.status == "configured" for r in results):
+        rt.out(f'to set up Claude Code by hand: "apiKeyHelper": {json.dumps(helper_command())}')
+    if models is not None and not models:
+        rt.out(
+            "no model is granted to you in this project yet: ask your administrator for model access "
+            "(authfi never grants it to itself)"
+        )
+    elif models:
+        rt.out("models you may use: " + ", ".join(models[:8]) + (" ..." if len(models) > 8 else ""))
+    return 1 if any(r.status == "failed" for r in results) else 0
+
+
+def _granted_models(rt: Runtime, issuer: str, access: Secret) -> list[str] | None:
+    """The model ids the project lets this person call, or ``None`` when the door could not say."""
+    client = rt.http_client or httpx.Client(timeout=15.0, follow_redirects=False)
+    try:
+        response = client.get(
+            resource_for(issuer) + "/v1/models",
+            headers={"Authorization": "Bearer " + access.reveal(), "Accept": "application/json"},
+        )
+    except httpx.HTTPError:
+        return None
+    finally:
+        if rt.http_client is None:
+            client.close()
+    if response.status_code == 403:
+        rt.out(
+            "the project does not let people use their own tools at /llm yet: ask your administrator to turn on "
+            "People's own tools (AI Gateway > Connect)"
+        )
+        return None
+    if response.status_code != 200:
+        return None
+    try:
+        body: Any = response.json()
+    except ValueError:
+        return None
+    rows = cast("dict[str, Any]", body).get("data") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        return None
+    ids = [cast("dict[str, Any]", r).get("id") for r in cast("list[Any]", rows) if isinstance(r, dict)]
+    return [i for i in ids if isinstance(i, str)]
 
 
 def _check_audience(access: Secret, resource: str) -> None:
@@ -1281,6 +1366,9 @@ def logout(rt: Runtime, issuer_arg: str | None, *, forget_allow: bool = False) -
     issuer = config.canonical(resolve_issuer(issuer_arg, rt.env, config))
     key = slot(issuer, config.directory)
     with file_lock(config.directory / LOCK_NAME):
+        for result in _setup.undo(rt.tools(), config.directory, issuer):
+            for line in result.lines:
+                rt.out(f"{result.tool}: {line}")
         refresh = rt.vault.get(key, "refresh")
         failure: str | None = None
         client_id = config.client_id(issuer)

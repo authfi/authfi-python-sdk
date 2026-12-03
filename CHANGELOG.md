@@ -12,6 +12,12 @@ machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md
 
 ### Added
 
+- `authfi login` sets up every coding tool installed on the machine in one step: Claude Code (`apiKeyHelper`, `ANTHROPIC_BASE_URL`,
+  `claude mcp add`), Codex (`model_provider` with `auth.command`, `mcp_servers`) and OpenCode (provider and remote MCP
+  server), each pointed at the project's `/llm` and `/mcp` with `authfi token` as its credential command and no stored
+  key. `authfi logout` takes it back and restores the person's previous settings. `--tool` and `--no-setup` choose what is
+  set up; `authfi opencode` starts OpenCode behind a loopback proxy that adds the signed-in person's token. It tells the
+  person when no model is granted to them. See [docs/coding-tools.md](docs/coding-tools.md).
 - `Task.hand_over(to=<thumbprint>)` and `AgentAuth.take_over(...)` (and `AsyncAgentAuth.take_over`) give a whole task to
   another process with no key travelling: the receiver reports `run_key_thumbprint()`, the sender signs a 30-second,
   single-use key move with its run key and hands over the root and the move (`Handover`, `to_wire()` / `from_wire()`),
