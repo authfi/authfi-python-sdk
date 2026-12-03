@@ -7,8 +7,10 @@
         thumbprint: what you register in the console
     authfi token
         the agent's current access token, on one line (a tool's apiKeyHelper)
-    authfi login --issuer URL [--no-browser] [--reregister]
-        signs a person in once, in a browser, for the project's /llm door (needs authfi[login])
+    authfi login --issuer URL [--no-browser] [--reregister] [--tool T] [--no-setup]
+        signs a person in once, in a browser, for the project's /llm door (needs authfi[login]); then points
+        each coding tool installed here (Claude Code, Codex, OpenCode) at the project's /llm and /mcp with
+        ``authfi token`` as its credential command; ``logout`` puts the tools' settings back
     authfi token --resource llm [--issuer URL]
         a fresh person access token for /llm, one line (Claude Code's apiKeyHelper, run as ``python -I -m authfi``;
         refuses to start otherwise: ``authfi login`` prints the exact command); bare ``token`` is the agent's
@@ -20,6 +22,9 @@
     authfi claude [--model M] [--small-model M] [-- ARGS]
         Claude Code, through the AuthFI gateways as the agent the environment names, with no Anthropic
         sign-in (see :mod:`authfi.claude_code`)
+    authfi opencode [-- ARGS]
+        OpenCode, behind a loopback proxy that adds the signed-in person's token to each model call (see
+        :mod:`authfi.opencode`)
     authfi run [--format openai|anthropic] -- TOOL [ARGS]
         any coding tool (Codex CLI, OpenCode, ...), its base URL and key variables set to the same loopback
         proxy (see :mod:`authfi.launcher`)
@@ -43,7 +48,7 @@ from collections.abc import Sequence
 
 import httpx
 
-from authfi import _login, claude_code, launcher, redteam
+from authfi import _login, _setup, claude_code, launcher, opencode, redteam
 from authfi._protocol.ids import is_valid_request_id
 from authfi.agents.keys import AgentKey, KeyAlgorithm
 from authfi.client import AuthFI
@@ -86,6 +91,16 @@ def _parser() -> argparse.ArgumentParser:
         metavar="NAME=VALUE",
         help="let `authfi token` run with this exact CA or TLS variable value",
     )
+    login.add_argument(
+        "--tool",
+        action="append",
+        default=[],
+        choices=_setup.TOOLS,
+        help="set up only this coding tool (repeatable); by default every one installed here",
+    )
+    login.add_argument(
+        "--no-setup", action="store_true", help="sign in only: leave every coding tool's settings as they are"
+    )
     login.add_argument("--timeout", type=float, default=_login.CALLBACK_TIMEOUT, help="seconds to wait for the browser")
     logout = commands.add_parser("logout", help="revoke the person's refresh token and delete what is stored")
     logout.add_argument("--issuer", help="the project origin; default the one signed in to")
@@ -99,6 +114,8 @@ def _parser() -> argparse.ArgumentParser:
         "--small-model", default=claude_code.DEFAULT_MODEL, help="the model Claude Code uses for its background work"
     )
     claude.add_argument("args", nargs=argparse.REMAINDER, help="arguments for claude, after --")
+    code = commands.add_parser("opencode", help="run OpenCode through the project's /llm door as the signed-in person")
+    code.add_argument("args", nargs=argparse.REMAINDER, help="arguments for opencode, after --")
     run = commands.add_parser("run", help="run a coding tool (Codex CLI, OpenCode, ...) through the AuthFI gateways")
     run.add_argument("--format", choices=launcher.FORMATS, default="openai", help="the model API the tool speaks")
     run.add_argument("args", nargs=argparse.REMAINDER, help="the tool and its arguments, after --")
@@ -129,6 +146,8 @@ def _person_command(args: argparse.Namespace) -> int:
                 timeout=args.timeout,
                 allow_proxies=args.allow_proxy,
                 allow_env=args.allow_env,
+                setup=not args.no_setup,
+                tools=args.tool,
             )
         if args.command == "logout":
             return _login.logout(runtime, args.issuer, forget_allow=args.forget_allow)
@@ -169,6 +188,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return claude_code.command(
             passed[1:] if passed[:1] == ["--"] else passed, model=args.model, small_model=args.small_model
         )
+    if args.command == "opencode":
+        passed = list(args.args)
+        return opencode.command(passed[1:] if passed[:1] == ["--"] else passed)
     if args.command == "run":
         passed = list(args.args)
         return launcher.command(passed[1:] if passed[:1] == ["--"] else passed, api=args.format)

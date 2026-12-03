@@ -184,6 +184,7 @@ class ModelProxy:
         on_refused: Callable[[GatewayTokenRefused], None],
         on_run: Callable[[str], None],
         api: str = "anthropic",
+        api_key: str | None = None,
     ) -> None:
         if api not in _FORMAT_ROUTES:
             raise ValueError(f"the model API format is one of {sorted(_FORMAT_ROUTES)}, not {api!r}")
@@ -193,6 +194,9 @@ class ModelProxy:
         self._on_refused = on_refused
         self._on_run = on_run
         self._secret = secrets.token_urlsafe(24)
+        if api_key is not None and not api_key:
+            raise ValueError("api_key is empty: an empty key would admit every request")
+        self._key = api_key
         self._server: asyncio.Server | None = None
         self._base_url: str | None = None
         self._lock = asyncio.Lock()
@@ -290,6 +294,7 @@ class ModelProxy:
             try:
                 method, target, headers = await asyncio.wait_for(_read_head(reader), _HEAD_SECONDS)
                 url = self._route(method, target)  # the secret and the route, before a byte of the body is read
+                self._require_key(headers)
                 self._preauth.pop(self._self(), None)
                 limit = _MAX_BODY if url is not None else _MAX_TRACE_BODY
                 body = await asyncio.wait_for(_read_body(reader, writer, headers, limit), _BODY_SECONDS)
@@ -327,7 +332,23 @@ class ModelProxy:
                 10 if offered else 20, "the model proxy does not forward %s %r", method, route[:64]
             )
             raise _BadRequest(404, "not offered through the AuthFI gateway" if offered else "not found")
-        return self._gateway.mcp_url + route + ("?" + query if query else "")
+        return self._gateway.llm_url + route + ("?" + query if query else "")
+
+    def _require_key(self, headers: list[tuple[str, str]]) -> None:
+        """Refuse a request that does not present the run's key, as ``Authorization: Bearer`` or ``x-api-key``."""
+        if self._key is None:
+            return
+        given = ""
+        for name, value in headers:
+            lowered = name.lower()
+            if lowered == "authorization" and value[:7].lower() == "bearer ":
+                given = value[7:].strip()
+                break
+            if lowered == "x-api-key":
+                given = value.strip()
+                break
+        if not hmac.compare_digest(given.encode(), self._key.encode()):
+            raise _BadRequest(401, "a valid key is required")
 
     async def _forward(
         self, writer: asyncio.StreamWriter, method: str, url: str, headers: list[tuple[str, str]], body: bytes
@@ -528,6 +549,7 @@ async def _answer(
     reason = {
         400: "Bad Request",
         404: "Not Found",
+        401: "Unauthorized",
         408: "Request Timeout",
         413: "Payload Too Large",
         415: "Unsupported Media Type",

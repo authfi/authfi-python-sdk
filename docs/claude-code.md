@@ -1,5 +1,7 @@
 # Claude Code as yourself, through the project's `/llm` door
 
+`authfi login` also writes this setup for you, for Claude Code, Codex and OpenCode: see [Coding tools](coding-tools.md).
+
 Claude Code can call models through your project's AI gateway (`<project origin>/llm`) as you: your own AuthFI
 sign-in, not a shared key and not a personal Anthropic account. You sign in once in a browser; after that Claude Code
 asks `authfi token --resource llm` for a fresh access token whenever it needs one.
