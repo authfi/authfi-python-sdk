@@ -234,3 +234,69 @@ class RpcError(Exception):
     def __init__(self, data: Any) -> None:
         super().__init__("refused")
         self.data = data
+
+
+# --- cloud credentials: a tools/call of cloud.credentials, then the handle's secret ---------------------------------
+
+
+def tool_answer(result: dict[str, Any] | None = None, *, rpc_error: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A JSON-RPC answer to a ``tools/call``: a ``result`` (a ``CallToolResult``) or an ``error``."""
+    answer: dict[str, Any] = {"jsonrpc": "2.0", "id": 1}
+    if rpc_error is not None:
+        answer["error"] = rpc_error
+    else:
+        answer["result"] = result if result is not None else {}
+    return answer
+
+
+def handle_result(credential_id: str = "c1", **extra: Any) -> dict[str, Any]:
+    """The tool result of an issued handle (never a secret)."""
+    handle = {"credential_id": credential_id, "account": "prod", "role": "deployer", **extra}
+    return {"content": [{"type": "text", "text": json.dumps(handle)}], "structuredContent": handle, "isError": False}
+
+
+def held_result(approval_id: str) -> dict[str, Any]:
+    """The tool result of a call a person must approve first (the gateway's hold message)."""
+    text = (
+        f"Waiting for approval {approval_id} (approval_required). A person must approve this action in the AuthFI "
+        "console. Retry this call once it is approved."
+    )
+    return {"content": [{"type": "text", "text": text}], "isError": True}
+
+
+def refused_result(code: str, reason: str = "refused") -> dict[str, Any]:
+    return {
+        "content": [{"type": "text", "text": f"Refused ({code}): {reason}."}],
+        "isError": True,
+        "_meta": {"io.authfi/refusal": {"code": code, "reason": reason}},
+    }
+
+
+def route_cloud(
+    platform: Any,
+    answer: dict[str, Any] | httpx.Response,
+    *,
+    secret: dict[str, Any] | None = None,
+    credential_id: str = "c1",
+) -> list[httpx.Request]:
+    """Answer ``cloud.credentials`` on ``/mcp`` with ``answer`` and its handle's secret on the redeem route.
+
+    Returns the ``cloud.credentials`` requests seen.
+    """
+    seen: list[httpx.Request] = []
+
+    def door(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return answer if isinstance(answer, httpx.Response) else json_response(answer)
+
+    platform.route("POST", "/mcp", door)
+    if secret is not None:
+        platform.route("POST", f"/mcp/cloud/credentials/{credential_id}/secret", json_response({"data": secret}))
+    return seen
+
+
+def tool_arguments(request: httpx.Request) -> dict[str, Any]:
+    """The arguments of the ``cloud.credentials`` ``tools/call`` a request carried."""
+    body = json.loads(request.content)
+    assert body["method"] == "tools/call" and body["params"]["name"] == "cloud.credentials"
+    return cast("dict[str, Any]", body["params"]["arguments"])

@@ -8,7 +8,7 @@ It speaks the wire the platform speaks today:
 - ``/mcp``: MCP over streamable HTTP with JSON answers, tool names ``<server>__<tool>``, a refusal
   as an ``isError`` result with ``_meta["io.authfi/refusal"]``, a hold as the gateway's exact
   "Waiting for approval ..." text;
-- ``/mcp/v1/messages``, ``/mcp/v1/chat/completions`` and ``/mcp/v1/responses``: the Anthropic Messages, OpenAI
+- ``/llm/v1/messages``, ``/llm/v1/chat/completions`` and ``/llm/v1/responses``: the Anthropic Messages, OpenAI
   Chat Completions and OpenAI Responses APIs, playing back ``model_script``;
 - the approval address, which answers 403 unless ``approvals_readable``.
 

@@ -24,7 +24,14 @@ from authfi import (
 from authfi._protocol.gateway import MAX_CLOUD_SECONDS, cloud_request, read_result
 from authfi.agents import AgentAuth
 from tests.agent_platform import AGENT, AgentPlatform
-from tests.support import FakeClock, fixture_json, json_response
+from tests.support import (
+    FakeClock,
+    fixture_json,
+    handle_result,
+    json_response,
+    route_cloud,
+    tool_answer,
+)
 
 HOLD_ID = "7f1c2a9e-5d1b-4f3a-9a77-2b0c8e1d4f00"
 GATEWAY_HOLD = fixture_json("mcp/hold-result.json")["content"][0]["text"]
@@ -145,13 +152,12 @@ def test_cloud_credentials_cannot_be_asked_for_longer_than_the_platform_allows()
     cloud_request("https://x", {}, account="a", role="r", expires_in=900, session_policy=None, approval_id=None)
 
 
-def test_only_201_and_202_are_an_answer_from_the_cloud_door(agent: AgentAuth, platform: AgentPlatform) -> None:
-    platform.route(
-        "POST", "/mcp/v1/cloud/credentials", json_response({"data": {"credential_id": "c", "provider": "aws"}}, 200)
-    )
-    with pytest.raises(AuthFIError) as caught:
-        agent.gateway().cloud_credentials("prod", "admin")
-    assert caught.value.status == 200
+def test_only_200_is_an_answer_from_the_cloud_tool(agent: AgentAuth, platform: AgentPlatform) -> None:
+    for status in (201, 202, 204):
+        route_cloud(platform, json_response(tool_answer(handle_result()), status))
+        with pytest.raises(AuthFIError) as caught:
+            agent.gateway().cloud_credentials("prod", "admin")
+        assert caught.value.status == status
 
 
 def custom_domain(key: AgentKey) -> AgentPlatform:
@@ -168,15 +174,17 @@ def hosts(platform: AgentPlatform, method: str, path: str) -> list[str]:
 
 def test_a_cold_agent_on_a_custom_domain_asks_the_machine_api_host(key: AgentKey, clock: FakeClock) -> None:
     platform = custom_domain(key)
-    platform.route(
-        "POST",
-        "/mcp/v1/cloud/credentials",
-        json_response({"data": {"credential_id": "c", "provider": "aws", "access_key_id": "AKIA"}}, 201),
+    route_cloud(
+        platform,
+        tool_answer(handle_result()),
+        secret={"credential_id": "c1", "provider": "aws", "access_key_id": "AKIA"},
     )
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
         outcome = af.agent(AGENT, key).gateway().cloud_credentials("prod", "admin")
     assert outcome.kind == "issued"
-    assert hosts(platform, "POST", "/mcp/v1/cloud/credentials") == ["acme.authfi.io"]
+    # The cloud tool and its redeem are on the MCP door, which is the issuer's own host, not the machine API host.
+    assert hosts(platform, "POST", "/mcp") == ["login.acme.com"]
+    assert hosts(platform, "POST", "/mcp/cloud/credentials/c1/secret") == ["login.acme.com"]
 
 
 def test_a_cold_agent_on_a_custom_domain_freezes_actions_at_the_machine_api_host(
@@ -192,16 +200,12 @@ def test_a_cold_agent_on_a_custom_domain_freezes_actions_at_the_machine_api_host
 
 async def test_a_cold_async_agent_on_a_custom_domain_asks_the_machine_api_host(key: AgentKey, clock: FakeClock) -> None:
     platform = custom_domain(key)
-    platform.route(
-        "POST",
-        "/mcp/v1/cloud/credentials",
-        json_response({"data": {"credential_id": "c", "provider": "aws"}}, 201),
-    )
+    route_cloud(platform, tool_answer(handle_result()), secret={"credential_id": "c1", "provider": "aws"})
     async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as aaf:
         agent = aaf.agent(AGENT, key)
         await agent.gateway().cloud_credentials("prod", "admin")
         await agent.transaction_token("refund")
-    assert hosts(platform, "POST", "/mcp/v1/cloud/credentials") == ["acme.authfi.io"]
+    assert hosts(platform, "POST", "/mcp") == ["login.acme.com"]
     assert hosts(platform, "POST", "/apis/regional/v1/ai/auth/transaction-token") == ["acme.authfi.io"]
 
 

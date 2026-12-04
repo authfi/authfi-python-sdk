@@ -15,7 +15,7 @@ The token is cached and renewed at two thirds of its lifetime; concurrent caller
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal, TypeVar
 
 from authfi._cache import AsyncCache, SyncCache
 from authfi._frameworks import CredentialKind, FrameworkCredential
@@ -105,6 +105,26 @@ class _Config:
         return self.destinations.origins
 
 
+_C = TypeVar("_C", "ClientCredentials", "AsyncClientCredentials")
+
+
+def _llm_credential(source: _C, kind: type[_C]) -> _C:
+    """``source``'s client, asking for a token for ``<issuer>/llm``, sent to AuthFI's origins only."""
+    config = source._config  # pyright: ignore[reportPrivateUsage]
+    secret = config.auth.secret
+    if secret is None:  # pragma: no cover - a machine client always has a secret
+        raise ConfigurationError("a machine client needs its secret to ask for a token")
+    return kind(
+        source.project,  # pyright: ignore[reportArgumentType]
+        config.auth.client_id,
+        secret,
+        resource=source.project.issuer + "/llm",
+        scope=config.scope,
+        auth_method=config.auth.method,  # type: ignore[arg-type]
+        warn_without_resource=False,
+    )
+
+
 class ClientCredentials(FrameworkCredential, TokenSource):
     """A machine client's own token, for blocking code. Make it with :meth:`AuthFI.client_credentials`."""
 
@@ -173,8 +193,12 @@ class ClientCredentials(FrameworkCredential, TokenSource):
         The gateway labels its calls ``client-credentials``, so the console tells a machine client from an agent.
         """
         if self._gateway is None:
-            self._gateway = Gateway(self.project, self)
+            self._gateway = Gateway(self.project, self, llm=self._for_llm_door())
         return self._gateway
+
+    def _for_llm_door(self) -> ClientCredentials:
+        """This client's token for the LLM door (``<issuer>/llm``): a token is for one door."""
+        return _llm_credential(self, ClientCredentials)
 
     def __repr__(self) -> str:
         return f"ClientCredentials(client_id={self.client_id!r}, resource={self.resource!r})"
@@ -245,8 +269,12 @@ class AsyncClientCredentials(FrameworkCredential, AsyncTokenSource):
     def gateway(self) -> AsyncGateway:
         """See :meth:`ClientCredentials.gateway`."""
         if self._gateway is None:
-            self._gateway = AsyncGateway(self.project, self)
+            self._gateway = AsyncGateway(self.project, self, llm=self._for_llm_door())
         return self._gateway
+
+    def _for_llm_door(self) -> AsyncClientCredentials:
+        """See :meth:`ClientCredentials._for_llm_door`."""
+        return _llm_credential(self, AsyncClientCredentials)
 
     def __repr__(self) -> str:
         return f"AsyncClientCredentials(client_id={self.client_id!r}, resource={self.resource!r})"

@@ -12,7 +12,7 @@ it receives, so it is not the SDK grading itself:
 - Proofs are checked as the kernel does: ``typ``, the embedded key and its algorithm, ``htm``, ``htu``, ``iat``
   within 60 seconds, a ``jti`` seen once, ``ath`` for a token, and a server nonce when ``nonce`` is set
   (``use_dpop_nonce`` with ``DPoP-Nonce``: 400 at the token endpoint, 401 at a resource).
-- ``/mcp`` and ``/mcp/v1/cloud/credentials``: a bound token is refused as Bearer (``token_dpop_proof_required``);
+- ``/mcp`` and ``/llm``: a bound token is refused as Bearer (``token_dpop_proof_required``);
   a task's root is a bound token whose tools, budget and life decide each call (EMDT005, EMDT006, EMDT004).
 """
 
@@ -35,7 +35,8 @@ from tests.fake_gateway import ALLOWED, STEP_UP, FakeGateway
 CIBA = "urn:openid:params:grant-type:ciba"
 EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 CHAIN = "urn:authfi:params:oauth:token-type:mandate-chain"
-CLOUD_PATH = "/mcp/v1/cloud/credentials"
+#: Where a cloud credential handle's secret is redeemed, on the MCP door.
+CLOUD_SECRET_PREFIX = "/mcp/cloud/credentials/"
 #: The gateway's own tool, as ``tools/list`` advertises it.
 CLOUD_TOOL: dict[str, Any] = {
     "name": "cloud__credentials",
@@ -116,6 +117,10 @@ class AgentGateway(FakeGateway):
         self.cloud_roles: dict[tuple[str, str], str] = {("prod", "deployer"): "allow", ("prod", "admin"): "approval"}
         self.cloud_calls: list[dict[str, Any]] = []
         self.cloud_approvals: dict[str, str] = {}
+        #: Handles ``cloud.credentials`` issued and not yet redeemed: ``credential_id`` to its secret.
+        self.cloud_handles: dict[str, dict[str, Any]] = {}
+        #: ``(door, aud)`` of each request refused for a token minted for the other door.
+        self.wrong_door: list[tuple[str, str]] = []
         self.ended: set[str] = set()
         self._cloud_tool = False
         #: The scope a person's CIBA approval grants the agent.
@@ -162,13 +167,20 @@ class AgentGateway(FakeGateway):
     # --- tokens ----------------------------------------------------------------------------------
 
     def _mint(
-        self, kind: str, client: str, jkt: str | None, subject: str | None = None, **extra: Any
+        self,
+        kind: str,
+        client: str,
+        jkt: str | None,
+        subject: str | None = None,
+        *,
+        aud: str | None = None,
+        **extra: Any,
     ) -> tuple[str, dict[str, Any]]:
         now = int(time.time())
         claims: dict[str, Any] = {
             "iss": self.issuer,
             "sub": subject or client,
-            "aud": self.issuer + "/mcp",
+            "aud": aud or self.issuer + "/mcp",
             "iat": now,
             "exp": now + self.token_lifetime,
             "jti": uuid.uuid4().hex,
@@ -293,6 +305,12 @@ class AgentGateway(FakeGateway):
                 return None, unauth
         if info["claims"]["exp"] < time.time():
             return None, unauth
+        # A token is for one door: /mcp refuses one minted for /llm and /llm one minted for /mcp. A mandate root
+        # (a task) is the exemption: both doors accept it.
+        door = "/llm" if path == "/llm" or path.startswith("/llm/") else "/mcp"
+        if info["kind"] != "task" and info["claims"]["aud"] != self.issuer + door:
+            self.wrong_door.append((door, info["claims"]["aud"]))
+            return None, unauth
         if info["kind"] == "task" and self.holders.get(info["mandate_id"]) != info["jkt"]:
             # The root of a key the task moved from stops at once, whatever is left of its life.
             self.refused_proofs.append("task_not_held_by_key")
@@ -310,10 +328,8 @@ class AgentGateway(FakeGateway):
             if not form.get("client_assertion"):
                 return 401, {}, b'{"error":"invalid_client"}'
             return 200, {}, json.dumps({"auth_req_id": "ciba-1", "expires_in": 300, "interval": 1}).encode()
-        if path == CLOUD_PATH:
-            return self._cloud(headers, body)
         run: str | None = None
-        if path == "/mcp" or path.startswith("/mcp/"):
+        if path == "/mcp" or path.startswith("/mcp/") or path == "/llm" or path.startswith("/llm/"):
             info, refusal = self._credential("POST", path, headers)
             if refusal is not None:
                 return refusal
@@ -321,7 +337,7 @@ class AgentGateway(FakeGateway):
             run = self._run_of(info)
             with self._lock:
                 self.run_calls.append((path, run, headers["authorization"].partition(" ")[0].lower()))
-            if self.model_proof and path.startswith("/mcp/v1/") and not info.get("jkt"):
+            if self.model_proof and path.startswith("/llm/v1/") and not info.get("jkt"):
                 self.unproven_model_calls.append(path)
                 refusal_body = {"error": {"type": "permission_error", "code": "EMODEL020", "message": "unproven"}}
                 return 403, {}, json.dumps(refusal_body).encode()
@@ -331,10 +347,19 @@ class AgentGateway(FakeGateway):
                     {"WWW-Authenticate": 'DPoP error="invalid_token", error_description="EMDT004: task ended"'},
                     json.dumps({"error": "EMDT004", "message": "the task has ended"}).encode(),
                 )
+            if path.startswith(CLOUD_SECRET_PREFIX) and path.endswith("/secret"):
+                return self._redeem(path[len(CLOUD_SECRET_PREFIX) : -len("/secret")])
             message: dict[str, Any] = {}
             if path == "/mcp" and body:
                 parsed: Any = json.loads(body)
                 message = cast(dict[str, Any], parsed) if isinstance(parsed, dict) else {}
+            call_params: Any = message.get("params")
+            if (
+                message.get("method") == "tools/call"
+                and isinstance(call_params, dict)
+                and cast(dict[str, Any], call_params).get("name") == "cloud.credentials"
+            ):
+                return self._cloud(info, message)
             if info["kind"] == "task" and message.get("method") == "tools/call":
                 refused = self._task_call(info, message)
                 if refused is not None:
@@ -415,69 +440,69 @@ class AgentGateway(FakeGateway):
             info["budget_left"] = left - amount
         return None
 
-    def _cloud(self, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
-        info, refusal = self._credential("POST", CLOUD_PATH, headers)
-        if refusal is not None:
-            return refusal
-        assert info is not None
-        request: dict[str, Any] = json.loads(body) if body else {}
+    def _cloud(self, info: dict[str, Any], message: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
+        """``tools/call`` of ``cloud.credentials``: a handle, a hold or a refusal, never the secret."""
+        rid: Any = message.get("id")
+        params: dict[str, Any] = message.get("params") or {}
+        request: dict[str, Any] = dict(params.get("arguments") or {})
+        approval: str | None = request.pop("_authfi_approval_id", None)
         self.cloud_calls.append({"kind": info["kind"], "request": request, "mandate_id": info.get("mandate_id")})
         if info["kind"] == "task" and info["mandate_id"] in self.ended:
             return 401, {}, b'{"error":"EMDT004"}'
         decision = self.cloud_roles.get((str(request.get("account")), str(request.get("role"))), "forbidden")
-        envelope = {"Content-Type": "application/json"}
         if info["kind"] == "person" and "mcp:cloud.credentials" not in info["claims"].get("scope", "").split():
             # A delegated token's scope is what the person approved: lending an identity is not approving the cloud.
-            envelope["WWW-Authenticate"] = 'Bearer error="insufficient_scope", scope="mcp:cloud.credentials"'
-            denied = {
-                "error": "ECLOUDCRED011",
-                "error_description": "the person this agent acts for did not approve cloud.credentials",
-            }
-            return 403, envelope, json.dumps(denied).encode()
-        approval = request.get("approval_id")
+            return self._refuse(
+                rid,
+                "cloud__credentials",
+                code="ECLOUDCRED011",
+                reason="the person this agent acts for did not approve cloud.credentials",
+            )
         if decision == "forbidden":
-            return (
-                403,
-                envelope,
-                json.dumps(
-                    {"error": "ECLOUDCRED003", "error_description": "no grant lets this agent assume that role"}
-                ).encode(),
+            return self._refuse(
+                rid, "cloud__credentials", code="ECLOUDCRED003", reason="no grant lets this agent assume that role"
             )
         if decision == "approval":
             if approval is None:
                 approval_id = str(uuid.uuid4())
                 self.cloud_approvals[approval_id] = "pending"
-                data = {
-                    "status": "approval_required",
-                    "approval_id": approval_id,
-                    "message": "a person must approve this role",
-                }
-                return 202, envelope, json.dumps({"data": data}).encode()
+                return self._hold(rid, approval_id, "approval_required")
             state = self.cloud_approvals.get(approval)
             if state == "pending":
-                return (
-                    202,
-                    envelope,
-                    json.dumps({"data": {"status": "approval_required", "approval_id": approval}}).encode(),
-                )
+                return self._hold(rid, approval, "approval_pending")
             if state != "approved":
-                return (
-                    403,
-                    envelope,
-                    json.dumps(
-                        {"error": "ECLOUDCRED007", "error_description": "the approval was not granted"}
-                    ).encode(),
+                return self._refuse(
+                    rid, "cloud__credentials", code="ECLOUDCRED007", reason="the approval was not granted"
                 )
             self.cloud_approvals[approval] = "used"
-        data = {
+        credential_id = "cred-" + uuid.uuid4().hex[:8]
+        self.cloud_handles[credential_id] = {
             "provider": "aws",
-            "credential_id": "cred-" + uuid.uuid4().hex[:8],
+            "credential_id": credential_id,
             "access_key_id": "ASIAFAKE",
             "secret_access_key": "fake-secret",
             "session_token": "fake-session",
             "expiration": "2099-01-01T00:00:00Z",
         }
-        return 201, envelope, json.dumps({"data": data}).encode()
+        handle = {
+            "credential_id": credential_id,
+            "account": request.get("account"),
+            "role": request.get("role"),
+            "expires_at": "2099-01-01T00:00:00Z",
+        }
+        result = {
+            "content": [{"type": "text", "text": json.dumps(handle)}],
+            "structuredContent": handle,
+            "isError": False,
+        }
+        return 200, {}, json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}).encode()
+
+    def _redeem(self, credential_id: str) -> tuple[int, dict[str, str], bytes]:
+        """The secret of a handle, once."""
+        secret = self.cloud_handles.pop(credential_id, None)
+        if secret is None:
+            return 409, {}, json.dumps({"error": "ECLOUDCRED014", "error_description": "already redeemed"}).encode()
+        return 200, {"Content-Type": "application/json"}, json.dumps({"data": secret}).encode()
 
     # --- the token endpoint -----------------------------------------------------------------------
 
@@ -495,7 +520,10 @@ class AgentGateway(FakeGateway):
             return 400, {}, b'{"error":"invalid_request"}'
         agent = form.get("client_id", "")
         if grant == "client_credentials":
-            token, _ = self._mint("agent", agent, jkt)
+            resource = form.get("resource", "").rstrip("/")
+            if resource.startswith(self.issuer) and resource not in (self.issuer + "/mcp", self.issuer + "/llm"):
+                return 400, {}, b'{"error":"invalid_target"}'
+            token, _ = self._mint("agent", agent, jkt, aud=resource or None)
             kind = "DPoP" if jkt and self.bind else "Bearer"
             return 200, {}, self._token_body(token, kind, capabilities=["mcp:deepwiki"])
         if grant == CIBA:

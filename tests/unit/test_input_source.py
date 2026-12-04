@@ -17,7 +17,7 @@ from authfi import AgentKey, AuthFI, untrusted_input
 from authfi._protocol.input_source import is_model_request, request_is_untrusted
 from tests.fake_gateway import FakeGateway
 
-MESSAGES = "/mcp/v1/messages"
+MESSAGES = "/llm/v1/messages"
 CHAT = "/llm/v1/chat/completions"
 RESPONSES = "/llm/v1/responses"
 AGENT = "agt_src1"

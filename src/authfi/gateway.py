@@ -30,7 +30,6 @@ from authfi._decision_span import record_decision
 from authfi._log import warn_once
 from authfi._protocol.gateway import (
     APPROVAL_ARGUMENT,
-    CLOUD_PATH,
     HOLD_MESSAGE,
     OTHER_RUN_REFUSAL,
     CloudCredential,
@@ -39,8 +38,10 @@ from authfi._protocol.gateway import (
     ToolOutcome,
     ToolRefused,
     cloud_request,
+    cloud_secret_request,
     governance_of,
     parse_cloud,
+    parse_cloud_issue,
     read_result,
     scope_of,
     strip_approval_argument,
@@ -84,8 +85,8 @@ __all__ = [
 
 ModelApi = Literal["anthropic", "openai"]
 
-#: Where the AI gateway's model routes begin, under the gateway's resource.
-MODEL_PATH_PREFIX = "/mcp/v1/"
+#: Where the LLM door's model routes begin, under its own resource (``<issuer>/llm``).
+MODEL_PATH_PREFIX = "/llm/v1/"
 
 #: The JSON-RPC error an MCP client gets when the gateway refuses the token (see ``mcp_client_factory``).
 TOKEN_REFUSED_RPC_CODE = -32001
@@ -339,21 +340,85 @@ class AsyncCloudAccess:
         )
 
 
+class _DoorSource(TokenSource):
+    """The gateway's credential for each request: the token of the door it goes to, never the other door's."""
+
+    def __init__(self, gateway: Gateway) -> None:
+        self._gateway = gateway
+
+    @property
+    def send_to(self) -> tuple[str, ...]:
+        return self._gateway.source.send_to
+
+    def token(self, *, force: bool = False) -> str:
+        return self._gateway.source.token(force=force)
+
+    def headers(self, method: str, url: str) -> dict[str, str]:
+        return self._gateway.source_for(url).headers(method, url)
+
+    def retry_headers(
+        self, method: str, url: str, status: int, www_authenticate: str | None, nonce: str | None
+    ) -> dict[str, str] | None:
+        return self._gateway.source_for(url).retry_headers(method, url, status, www_authenticate, nonce)
+
+    def __repr__(self) -> str:
+        return f"_DoorSource({self._gateway.source!r})"
+
+
+class _AsyncDoorSource(AsyncTokenSource):
+    """See :class:`_DoorSource`."""
+
+    def __init__(self, gateway: AsyncGateway) -> None:
+        self._gateway = gateway
+
+    @property
+    def send_to(self) -> tuple[str, ...]:
+        return self._gateway.source.send_to
+
+    async def token(self, *, force: bool = False) -> str:
+        return await self._gateway.source.token(force=force)
+
+    async def headers(self, method: str, url: str) -> dict[str, str]:
+        return await self._gateway.source_for(url).headers(method, url)
+
+    async def retry_headers(
+        self, method: str, url: str, status: int, www_authenticate: str | None, nonce: str | None
+    ) -> dict[str, str] | None:
+        return await self._gateway.source_for(url).retry_headers(method, url, status, www_authenticate, nonce)
+
+    def __repr__(self) -> str:
+        return f"_AsyncDoorSource({self._gateway.source!r})"
+
+
 class _GatewayBase:
     def __init__(self, project: AuthFI | AsyncAuthFI) -> None:
         self._project = project
-        #: ``<issuer>/mcp``: the MCP gateway, and the base URL of the Anthropic API on the AI gateway.
+        #: ``<issuer>/mcp``: the MCP door (tools and cloud credentials).
         self.mcp_url = project.issuer + "/mcp"
+        #: ``<issuer>/llm``: the LLM door (model calls), and the base URL of the Anthropic API.
+        self.llm_url = project.issuer + "/llm"
         self._mcp_path = urlsplit(self.mcp_url).path
         self._calls = IdempotencyLedger()
 
     def model_base_url(self, api: ModelApi) -> str:
-        """The base URL to give a provider SDK: ``<issuer>/mcp`` for Anthropic, ``<issuer>/mcp/v1`` for OpenAI."""
+        """The base URL to give a provider SDK: ``<issuer>/llm`` for Anthropic, ``<issuer>/llm/v1`` for OpenAI."""
         if api == "anthropic":
-            return self.mcp_url
+            return self.llm_url
         if api == "openai":
-            return self.mcp_url + "/v1"
+            return self.llm_url + "/v1"
         raise ConfigurationError(f"the AI gateway speaks the anthropic and openai APIs, not {api!r}")
+
+    def _at_llm_door(self, url: str) -> bool:
+        """Whether ``url`` is on the LLM door: ``<issuer>/llm`` or below it."""
+        parts = urlsplit(url)
+        at = f"{parts.scheme}://{parts.netloc}{parts.path}"
+        return at == self.llm_url or at.startswith(self.llm_url + "/")
+
+    def _no_llm_source(self, url: str) -> ConfigurationError:
+        return ConfigurationError(
+            f"{url} is on the LLM door, which takes a token minted for {self.llm_url}, and this credential has only "
+            f"the {self.mcp_url} one: the door refuses it. Use gateway.with_llm_source(<a token for {self.llm_url}>)"
+        )
 
     @staticmethod
     def scope_of(tool: object) -> str | None:
@@ -497,11 +562,11 @@ class _GatewayBase:
             return
         warn_once(
             self._project.logger,
-            ("model-call-unproven", self.mcp_url),
+            ("model-call-unproven", self.llm_url),
             "a model call to %s carries a Bearer token and no DPoP proof; the AI gateway refuses such a call once its "
             "proof check (MCP_MODEL_PROOF_CHECK) is enforced, unless the workload is caged. Use a credential that is "
             "bound to this process's key (authfi.connect(), or agent(..., dpop=True)).",
-            self.mcp_url,
+            self.llm_url,
         )
 
     def _now(self) -> float:
@@ -511,16 +576,35 @@ class _GatewayBase:
 class Gateway(_GatewayBase):
     """The gateways for one credential, in blocking code. Make it with ``agent.gateway()``."""
 
-    def __init__(self, project: AuthFI, source: TokenSource) -> None:
+    def __init__(self, project: AuthFI, source: TokenSource, *, llm: TokenSource | None = None) -> None:
         if not isinstance(source, TokenSource):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise ConfigurationError("Gateway takes a TokenSource; for asyncio code use AsyncGateway")
+        if llm is not None and not isinstance(llm, TokenSource):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise ConfigurationError("llm is a TokenSource minted for the LLM door; for asyncio code use AsyncGateway")
         super().__init__(project)
         self.project = project
+        #: The credential for the MCP door (tools and cloud credentials).
         self.source = source
+        self._llm = llm
         self._clients: dict[str, Any] = {}
         #: Short-lived cloud credentials: ``gateway.cloud.credentials(account, role)``.
         self.cloud = CloudAccess(self)
         project._track(self)  # pyright: ignore[reportPrivateUsage]
+
+    def with_llm_source(self, source: TokenSource) -> Gateway:
+        """The same gateway with ``source`` as the credential for model calls: a token minted for ``llm_url``.
+
+        It is never used for ``/mcp``, and the ``/mcp`` credential is never used for ``/llm``.
+        """
+        return Gateway(self.project, self.source, llm=source)
+
+    def source_for(self, url: str) -> TokenSource:
+        """The credential for the door ``url`` is at: the LLM door's own, or the MCP one. Never the other door's."""
+        if not self._at_llm_door(url):
+            return self.source
+        if self._llm is None:
+            raise self._no_llm_source(url)
+        return self._llm
 
     @overload
     def http_client(self) -> httpx.Client: ...
@@ -560,7 +644,7 @@ class Gateway(_GatewayBase):
             self._answered(response)
 
         return package.Client(
-            auth=self.source.httpx_auth(package),
+            auth=_DoorSource(self).httpx_auth(package),
             follow_redirects=False,
             timeout=timeout
             if timeout is not None
@@ -606,11 +690,10 @@ class Gateway(_GatewayBase):
         once a person has decided. A refusal raises :class:`~authfi.APIError` with the gateway's
         code. The platform caps ``expires_in``.
         """
-        api_origin = self.project.resolve_api_origin()
-        url = api_origin + CLOUD_PATH
+        url = self.mcp_url
         authorization, proof = _proofless(self.source.headers("POST", url))
         request = cloud_request(
-            api_origin,
+            url,
             authorization,
             account=account,
             role=role,
@@ -622,11 +705,23 @@ class Gateway(_GatewayBase):
         response = self.project._transport.send(self._stepped(request))  # pyright: ignore[reportPrivateUsage]
         if response.status == 401:
             raise GatewayTokenRefused(url, response.header("WWW-Authenticate"), request_id=response.answer_request_id)
-        credential, held = parse_cloud(response, self._now())
-        if held is not None:
+        credential_id, held = parse_cloud_issue(response)
+        if credential_id is None:
             self.project.logger.info("cloud credentials for %s wait for approval %s", role, held)
             return CloudCredentialOutcome("approval_required", approval_id=held)
-        return CloudCredentialOutcome("issued", credential=credential)
+        return CloudCredentialOutcome("issued", credential=self._redeem(credential_id))
+
+    def _redeem(self, credential_id: str) -> CloudCredential:
+        """The handle's secret, once, on the MCP door with the MCP token (the runtime's call, never a tool's)."""
+        request_url = f"{self.mcp_url}/cloud/credentials/{credential_id}/secret"
+        authorization, proof = _proofless(self.source.headers("POST", request_url))
+        request = cloud_secret_request(self.mcp_url, authorization, credential_id, dpop=proof)
+        response = self.project._transport.send(self._stepped(request))  # pyright: ignore[reportPrivateUsage]
+        if response.status == 401:
+            raise GatewayTokenRefused(
+                request.url, response.header("WWW-Authenticate"), request_id=response.answer_request_id
+            )
+        return parse_cloud(response, self._now())
 
     def close(self) -> None:
         """Close the HTTP clients this gateway made."""
@@ -641,12 +736,18 @@ class Gateway(_GatewayBase):
 class AsyncGateway(_GatewayBase):
     """The gateways for one credential, in asyncio code. Make it with ``agent.gateway()``."""
 
-    def __init__(self, project: AsyncAuthFI, source: AsyncTokenSource) -> None:
+    def __init__(self, project: AsyncAuthFI, source: AsyncTokenSource, *, llm: AsyncTokenSource | None = None) -> None:
         if not isinstance(source, AsyncTokenSource):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise ConfigurationError("AsyncGateway takes an AsyncTokenSource; for blocking code use Gateway")
+        if llm is not None and not isinstance(llm, AsyncTokenSource):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise ConfigurationError(
+                "llm is an AsyncTokenSource minted for the LLM door; for blocking code use Gateway"
+            )
         super().__init__(project)
         self.project = project
+        #: The credential for the MCP door (tools and cloud credentials).
         self.source = source
+        self._llm = llm
         #: The gateway's refusal of this credential, as an MCP client last saw it; ``None`` once it is
         #: accepted again. For frameworks that turn every tool failure into text for the model.
         self.token_refused: GatewayTokenRefused | None = None
@@ -676,6 +777,18 @@ class AsyncGateway(_GatewayBase):
             return "pending"
         self.project.logger.info("approval %s is %s", approval_id, decided.status)
         return cast(str, decided.status)
+
+    def with_llm_source(self, source: AsyncTokenSource) -> AsyncGateway:
+        """See :meth:`Gateway.with_llm_source`."""
+        return AsyncGateway(self.project, self.source, llm=source)
+
+    def source_for(self, url: str) -> AsyncTokenSource:
+        """See :meth:`Gateway.source_for`."""
+        if not self._at_llm_door(url):
+            return self.source
+        if self._llm is None:
+            raise self._no_llm_source(url)
+        return self._llm
 
     @overload
     def http_client(self) -> httpx.AsyncClient: ...
@@ -714,7 +827,7 @@ class AsyncGateway(_GatewayBase):
             self._answered(response)
 
         return package.AsyncClient(
-            auth=self.source.httpx_auth(package),
+            auth=_AsyncDoorSource(self).httpx_auth(package),
             follow_redirects=False,
             timeout=timeout
             if timeout is not None
@@ -756,11 +869,10 @@ class AsyncGateway(_GatewayBase):
         approval_id: str | None = None,
     ) -> CloudCredentialOutcome:
         """See :meth:`Gateway.cloud_credentials`."""
-        api_origin = await self.project.resolve_api_origin()
-        url = api_origin + CLOUD_PATH
+        url = self.mcp_url
         authorization, proof = _proofless(await self.source.headers("POST", url))
         request = cloud_request(
-            api_origin,
+            url,
             authorization,
             account=account,
             role=role,
@@ -772,11 +884,23 @@ class AsyncGateway(_GatewayBase):
         response = await self.project._transport.send(self._stepped(request))  # pyright: ignore[reportPrivateUsage]
         if response.status == 401:
             raise GatewayTokenRefused(url, response.header("WWW-Authenticate"), request_id=response.answer_request_id)
-        credential, held = parse_cloud(response, self._now())
-        if held is not None:
+        credential_id, held = parse_cloud_issue(response)
+        if credential_id is None:
             self.project.logger.info("cloud credentials for %s wait for approval %s", role, held)
             return CloudCredentialOutcome("approval_required", approval_id=held)
-        return CloudCredentialOutcome("issued", credential=credential)
+        return CloudCredentialOutcome("issued", credential=await self._redeem(credential_id))
+
+    async def _redeem(self, credential_id: str) -> CloudCredential:
+        """See :meth:`Gateway._redeem`."""
+        request_url = f"{self.mcp_url}/cloud/credentials/{credential_id}/secret"
+        authorization, proof = _proofless(await self.source.headers("POST", request_url))
+        request = cloud_secret_request(self.mcp_url, authorization, credential_id, dpop=proof)
+        response = await self.project._transport.send(self._stepped(request))  # pyright: ignore[reportPrivateUsage]
+        if response.status == 401:
+            raise GatewayTokenRefused(
+                request.url, response.header("WWW-Authenticate"), request_id=response.answer_request_id
+            )
+        return parse_cloud(response, self._now())
 
     async def aclose(self) -> None:
         """Close the HTTP clients this gateway made."""

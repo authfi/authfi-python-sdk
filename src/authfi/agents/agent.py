@@ -866,7 +866,7 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
         self.project = project
         self._tokens: SyncCache[_Minted] = SyncCache(project.clock, max_entries=32)
         self._endpoints: SyncCache[AgentEndpoints] = SyncCache(project.clock, max_entries=1)
-        self._gateway = Gateway(project, self)
+        self._gateway = Gateway(project, self, llm=self.for_resource(project.issuer + "/llm"))
 
     def _send(self, request: HttpRequest) -> HttpResponse:
         return self.project._transport.send(request)  # pyright: ignore[reportPrivateUsage]
@@ -1275,7 +1275,10 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
     # --- the gateways --------------------------------------------------------------------------------
 
     def gateway(self) -> Gateway:
-        """The AuthFI gateways (MCP tools, models, cloud credentials) with this agent's own token.
+        """The AuthFI doors (MCP tools and cloud credentials, LLM models) with this agent's own tokens.
+
+        A token is for one door: the ``<issuer>/mcp`` one goes to tools and cloud credentials, a second one,
+        requested with ``resource=<issuer>/llm`` and bound to the same key, goes to model calls.
 
         One per agent: every call returns the same object, so its HTTP clients are made once and
         closed with the project.
@@ -1423,7 +1426,7 @@ class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
         self.project = project
         self._tokens: AsyncCache[_Minted] = AsyncCache(project.clock, max_entries=32)
         self._endpoints: AsyncCache[AgentEndpoints] = AsyncCache(project.clock, max_entries=1)
-        self._gateway = AsyncGateway(project, self)
+        self._gateway = AsyncGateway(project, self, llm=self.for_resource(project.issuer + "/llm"))
 
     async def _send(self, request: HttpRequest) -> HttpResponse:
         return await self.project._transport.send(request)  # pyright: ignore[reportPrivateUsage]

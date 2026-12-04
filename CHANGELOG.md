@@ -226,6 +226,23 @@ machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md
 
 ### Changed
 
+- **Model calls go to the LLM door, `<issuer>/llm`.** The platform moved the AI gateway off `/mcp/v1/*`: Anthropic
+  Messages, OpenAI Chat Completions and Responses are now `/llm/v1/messages`, `/llm/v1/chat/completions` and
+  `/llm/v1/responses`. `gateway.model_base_url("anthropic")` is `<issuer>/llm` and `model_base_url("openai")` is
+  `<issuer>/llm/v1`, so the adapters follow. A base URL you wrote by hand as `<issuer>/mcp` or `<issuer>/mcp/v1` must
+  change: `<issuer>/mcp` is the tool gateway only. New: `gateway.llm_url`. The model proxy of `authfi claude` forwards
+  to `/llm/v1/messages`.
+- **A token is for one door.** `/mcp` refuses a token minted for `<issuer>/llm`, `/llm` refuses one minted for
+  `<issuer>/mcp`. An agent, a machine client and a task hold a token for each door, cached apart (the agent's two are
+  bound to the same key), and a request carries only the token of the door it goes to. A token held for a person has
+  one token: a model call through it is refused before it is sent until it is given one for the door,
+  `gateway.with_llm_source(token)`. A task is accepted at both doors.
+- **Cloud credentials are issued by the `cloud.credentials` tool.** The HTTP door `POST /mcp/v1/cloud/credentials` is
+  removed from the platform. `gateway.cloud_credentials()` sends a JSON-RPC `tools/call` of `cloud.credentials` to
+  `<issuer>/mcp` (a person's approval id goes as the `_authfi_approval_id` argument), reads the handle or the hold from
+  the tool result, is sent once and never retried, then redeems the secret once at
+  `POST <issuer>/mcp/cloud/credentials/{credential_id}/secret`. The result is still `CloudCredentialOutcome`, and a
+  refusal is still an `APIError` with its `ECLOUDCRED` code.
 - Python 3.11 or later is required (was 3.8).
 - The package is configured by issuer. `tenant`, `api_key`, `api_url` and `base_domain` are no
   longer how a project is named.

@@ -54,8 +54,8 @@ def untrusted_input() -> Generator[None]:
 
 
 def is_model_request(path: str) -> bool:
-    """Whether ``path`` is a model route of the gateway (``/mcp/v1/...`` or ``/llm/v1/...``)."""
-    return path.endswith(_MODEL_SUFFIXES) and path.startswith(("/mcp/v1/", "/llm/v1/"))
+    """Whether ``path`` is a model route of the gateway (``/llm/v1/...``)."""
+    return path.endswith(_MODEL_SUFFIXES) and path.startswith("/llm/v1/")
 
 
 def request_is_untrusted(path: str, body: bytes | None) -> bool:

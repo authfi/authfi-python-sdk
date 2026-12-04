@@ -178,4 +178,4 @@ async def test_what_the_gateway_does_not_serve_is_refused_cleanly_and_never_sent
     assert {name: r.status_code for name, r in answers.items()} == {"count": 404, "models": 404, "hello": 404}
     assert answers["count"].json()["error"]["type"] == "not_found_error"  # Claude Code then estimates the count
     assert not answers["hello"].content
-    assert not [r for r in fake.requests if r["path"].startswith("/mcp/v1")]
+    assert not [r for r in fake.requests if r["path"].startswith("/llm/v1")]

@@ -128,7 +128,7 @@ class AuthFILiteLlm(LiteLlm):
         for attempt in (1, 2):
             config = original.model_copy()
             options = (config.http_options or types.HttpOptions()).model_copy()
-            headers = {**(options.headers or {}), **(await gateway.source.headers("POST", url))}
+            headers = {**(options.headers or {}), **(await gateway.source_for(url).headers("POST", url))}
             inject_traceparent(headers, gateway.source)  # LiteLLM's own HTTP client does not stamp it
             add_mark(headers, contents_are_untrusted(llm_request.contents))  # nor does it say where content came from
             options.headers = headers

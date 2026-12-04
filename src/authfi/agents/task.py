@@ -293,7 +293,8 @@ class Task(_TaskState, TokenSource):
     def gateway(self) -> Gateway:
         """The gateways (tools, models, cloud credentials) with this task as the credential."""
         if self._gateway is None:
-            self._gateway = Gateway(cast("AuthFI", self.project), self)
+            # A task is a mandate root: both doors accept it, and one task has one ledger.
+            self._gateway = Gateway(cast("AuthFI", self.project), self, llm=self)
         return self._gateway
 
     @property
@@ -330,7 +331,7 @@ class AsyncTask(_TaskState, AsyncTokenSource):
     def gateway(self) -> AsyncGateway:
         """See :meth:`Task.gateway`."""
         if self._gateway is None:
-            self._gateway = AsyncGateway(cast("AsyncAuthFI", self.project), self)
+            self._gateway = AsyncGateway(cast("AsyncAuthFI", self.project), self, llm=self)
         return self._gateway
 
     @property
