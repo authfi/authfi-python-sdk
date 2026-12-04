@@ -186,3 +186,44 @@ def test_a_lookalike_of_the_llm_door_is_not_the_llm_door(gw: AgentGateway, key: 
         with pytest.raises(ConfigurationError):
             gateway.source_for(gw.issuer + "/llm/v1/messages")  # no llm token: refused, not sent with /mcp's
         assert isinstance(gateway.http_client(), httpx.Client)
+
+
+@pytest.mark.parametrize(
+    ("path", "door"),
+    [
+        ("/llm/v1/messages", "llm"),
+        ("/llm", "llm"),
+        ("/mcp", "mcp"),
+        ("/mcp/cloud/credentials/c1/secret", "mcp"),
+        ("/otlp/v1/traces", "mcp"),
+    ],
+)
+def test_plain_paths_pick_their_door_whatever_the_case_or_port_of_the_host(
+    gw: AgentGateway, key: AgentKey, path: str, door: str
+) -> None:
+    with AuthFI(gw.issuer) as af:
+        gateway = Gateway(af, af.agent(AGENT, key)).with_llm_source(
+            af.agent(AGENT, key).for_resource(gw.issuer + "/llm")
+        )
+        picked = gateway.source_for(gw.issuer + path)
+        assert (picked is gateway.source) == (door == "mcp")
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/llm/../mcp", "/mcp/../llm/v1/x", "/%6Cllm/v1/x", "/llm%2F..%2Fmcp", "//llm/v1/x", "/llm/./v1/x", "/llm\..\mcp"],
+)
+def test_a_path_that_could_mean_either_door_is_refused_not_guessed(gw: AgentGateway, key: AgentKey, path: str) -> None:
+    with AuthFI(gw.issuer) as af:
+        gateway = Gateway(af, af.agent(AGENT, key))
+        with pytest.raises(ConfigurationError, match="either door"):
+            gateway.source_for(gw.issuer + path)
+
+
+def test_the_host_is_compared_as_a_url_does(gw: AgentGateway, key: AgentKey) -> None:
+    with AuthFI("https://acme.authfi.io", http_client=httpx.Client()) as af:
+        gateway = Gateway(af, af.agent(AGENT, key)).with_llm_source(
+            af.agent(AGENT, key).for_resource(af.issuer + "/llm")
+        )
+        for url in ("https://ACME.authfi.io/llm/v1/x", "https://acme.authfi.io:443/llm/v1/x"):
+            assert gateway.source_for(url) is not gateway.source

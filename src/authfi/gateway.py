@@ -340,6 +340,13 @@ class AsyncCloudAccess:
         )
 
 
+def _origin_host(parts: Any) -> tuple[str, int | None]:
+    """The lowercase host and the port, ``None`` for the scheme's default."""
+    port = parts.port
+    default = {"http": 80, "https": 443}.get(parts.scheme.lower())
+    return (parts.hostname or "").lower(), None if port == default else port
+
+
 class _DoorSource(TokenSource):
     """The gateway's credential for each request: the token of the door it goes to, never the other door's."""
 
@@ -409,10 +416,21 @@ class _GatewayBase:
         raise ConfigurationError(f"the AI gateway speaks the anthropic and openai APIs, not {api!r}")
 
     def _at_llm_door(self, url: str) -> bool:
-        """Whether ``url`` is on the LLM door: ``<issuer>/llm`` or below it."""
+        """Whether ``url`` is on the LLM door: ``<issuer>/llm`` or below it.
+
+        On this project's own origin a path that could name either door once a client normalizes it (dot segments,
+        percent-encoding, an empty segment) is refused, never guessed: the wrong door must never get a token.
+        """
         parts = urlsplit(url)
-        at = f"{parts.scheme}://{parts.netloc}{parts.path}"
-        return at == self.llm_url or at.startswith(self.llm_url + "/")
+        own = urlsplit(self.llm_url)
+        if (parts.scheme.lower(), _origin_host(parts)) != (own.scheme.lower(), _origin_host(own)):
+            return False
+        path = parts.path
+        segments = path.split("/")[1:]
+        ambiguous = "%" in path or "\\" in path or any(seg in (".", "..") for seg in segments)
+        if ambiguous or "" in segments[:-1]:
+            raise ConfigurationError(f"{url} names its path in a form that could mean either door; use the plain path")
+        return path == own.path or path.startswith(own.path + "/")
 
     def _no_llm_source(self, url: str) -> ConfigurationError:
         return ConfigurationError(
