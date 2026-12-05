@@ -8,8 +8,8 @@ Your project's address is its issuer, for example `https://acme.authfi.io`. Ever
 
 | What | Address |
 |---|---|
-| Models (the AI gateway) | `https://acme.authfi.io/llm` |
-| Tools (the MCP gateway) | `https://acme.authfi.io/mcp` |
+| Models (the AI gateway) | `https://acme.authfi.io/gateway/llm` |
+| Tools (the MCP gateway) | `https://acme.authfi.io/gateway/mcp` |
 | Sign-in and tokens | `https://acme.authfi.io/oauth/token` |
 
 ## 1. Install (1 minute)

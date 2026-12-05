@@ -208,7 +208,7 @@ def test_a_refused_token_is_found_in_whatever_the_caller_raised(
 
 
 def test_token_refusal_finds_a_401_in_a_group() -> None:
-    request = httpx.Request("POST", "https://acme.authfi.io/mcp")
+    request = httpx.Request("POST", "https://acme.authfi.io/gateway/mcp")
     response = httpx.Response(401, request=request, headers={"www-authenticate": "Bearer"})
     error = httpx.HTTPStatusError("401", request=request, response=response)
     found = token_refusal(ExceptionGroup("tasks", [ValueError("x"), error]))
@@ -221,7 +221,7 @@ def test_token_refusal_reads_a_provider_sdks_httpx2_answer() -> None:
     import anthropic
     import httpx2
 
-    request = httpx2.Request("POST", "https://acme.authfi.io/llm/v1/messages")
+    request = httpx2.Request("POST", "https://acme.authfi.io/gateway/llm/v1/messages")
     response = httpx2.Response(
         401,
         request=request,
@@ -233,7 +233,7 @@ def test_token_refusal_reads_a_provider_sdks_httpx2_answer() -> None:
     assert found is not None
     assert found.challenge == 'Bearer error="invalid_token"'
     assert found.request_id == "afr-answer"
-    assert "acme.authfi.io/llm/v1/messages" in str(found)
+    assert "acme.authfi.io/gateway/llm/v1/messages" in str(found)
 
 
 def test_token_refusal_ignores_other_statuses_and_bare_responses() -> None:
@@ -264,12 +264,12 @@ async def test_an_mcp_client_gets_a_refused_token_as_a_json_rpc_error() -> None:
         transport=cast(httpx.AsyncBaseTransport, _RefusalAsJsonRpc(httpx, httpx.MockTransport(answer), seen.append))
     ) as client:
         refused = await client.post(
-            "https://acme.authfi.io/mcp", json={"jsonrpc": "2.0", "id": 7, "method": "tools/call"}
+            "https://acme.authfi.io/gateway/mcp", json={"jsonrpc": "2.0", "id": 7, "method": "tools/call"}
         )
-        notification = await client.post("https://acme.authfi.io/mcp", json={"jsonrpc": "2.0", "method": "x"})
-        not_json = await client.post("https://acme.authfi.io/mcp", content=b"{")
-        stream = await client.get("https://acme.authfi.io/mcp")
-        fine = await client.post("https://acme.authfi.io/mcp", json={"id": 1}, headers={"x-case": "ok"})
+        notification = await client.post("https://acme.authfi.io/gateway/mcp", json={"jsonrpc": "2.0", "method": "x"})
+        not_json = await client.post("https://acme.authfi.io/gateway/mcp", content=b"{")
+        stream = await client.get("https://acme.authfi.io/gateway/mcp")
+        fine = await client.post("https://acme.authfi.io/gateway/mcp", json={"id": 1}, headers={"x-case": "ok"})
 
     assert refused.status_code == 200
     error = refused.json()["error"]
@@ -285,7 +285,7 @@ async def test_an_mcp_client_gets_a_refused_token_as_a_json_rpc_error() -> None:
     found = token_refusal(raised)
     assert found is not None
     assert found.challenge == 'Bearer error="invalid_token"'
-    assert "acme.authfi.io/mcp" in str(found)
+    assert "acme.authfi.io/gateway/mcp" in str(found)
     other = RuntimeError("x")
     other.error = SimpleNamespace(data={"authfi_refusal": "something else"})  # type: ignore[attr-defined]
     assert token_refusal(other) is None
@@ -297,7 +297,7 @@ async def test_the_mcp_client_factory(platform: AgentPlatform, key: AgentKey, cl
     async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as af:
         gateway = af.agent(AGENT, key).gateway()
         factory = gateway.mcp_client_factory()
-        gateway._saw(GatewayTokenRefused("https://acme.authfi.io/mcp", None))
+        gateway._saw(GatewayTokenRefused("https://acme.authfi.io/gateway/mcp", None))
         assert gateway.token_refused is not None
         client = factory({"X-Extra": "1"}, httpx.Timeout(5.0))
         async with client:
@@ -514,12 +514,12 @@ def test_learn_nonce_from_keeps_the_nonce_of_a_use_dpop_nonce_answer_and_nothing
     from authfi import _dpop
     from authfi.gateway import learn_nonce_from
 
-    url = "https://nonce-learner.authfi.io/llm/v1/messages"
+    url = "https://nonce-learner.authfi.io/gateway/llm/v1/messages"
     asked = httpx.Response(401, headers={"www-authenticate": 'DPoP error="use_dpop_nonce"', "dpop-nonce": "n-1"})
     assert learn_nonce_from(asked, url)
     assert _dpop.nonces.get(url) == "n-1"
 
-    other = "https://other-learner.authfi.io/llm/v1/messages"
+    other = "https://other-learner.authfi.io/gateway/llm/v1/messages"
     for answer in (
         httpx.Response(401, headers={"www-authenticate": 'Bearer error="invalid_token"', "dpop-nonce": "n-2"}),
         httpx.Response(403, headers={"www-authenticate": 'DPoP error="use_dpop_nonce"', "dpop-nonce": "n-2"}),

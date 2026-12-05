@@ -42,7 +42,7 @@ In `~/.claude/settings.json`:
 {
   "apiKeyHelper": "/usr/bin/python3 -I -m authfi token --resource llm",
   "env": {
-    "ANTHROPIC_BASE_URL": "https://acme.authfi.io/llm",
+    "ANTHROPIC_BASE_URL": "https://acme.authfi.io/gateway/llm",
     "CLAUDE_CODE_API_KEY_HELPER_TTL_MS": "300000",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
   }

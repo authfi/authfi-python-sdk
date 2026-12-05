@@ -950,7 +950,7 @@ async def test_only_the_trace_export_is_served_beside_the_model_call(
     ]
 
     assert [r.status_code for r in refused] == [404] * 4
-    assert not [r for r in fake.requests if r["path"].startswith("/otlp")]
+    assert not [r for r in fake.requests if r["path"].startswith("/gateway/otlp")]
 
 
 async def test_a_hook_input_that_is_not_an_agent_and_its_type_teaches_nothing(claude: ClaudeAgentIntegration) -> None:

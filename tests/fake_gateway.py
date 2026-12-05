@@ -8,8 +8,8 @@ It speaks the wire the platform speaks today:
 - ``/gateway/mcp``: MCP over streamable HTTP with JSON answers, tool names ``<server>__<tool>``, a refusal
   as an ``isError`` result with ``_meta["io.authfi/refusal"]``, a hold as the gateway's exact
   "Waiting for approval ..." text;
-- ``/llm/v1/messages``, ``/llm/v1/chat/completions`` and ``/llm/v1/responses``: the Anthropic Messages, OpenAI
-  Chat Completions and OpenAI Responses APIs, playing back ``model_script``;
+- ``/gateway/llm/v1/messages``, ``/gateway/llm/v1/chat/completions`` and ``/gateway/llm/v1/responses``: the Anthropic
+  Messages, OpenAI Chat Completions and OpenAI Responses APIs, playing back ``model_script``;
 - the approval address, which answers 403 unless ``approvals_readable``.
 
 A bearer starting with ``tok-`` is accepted; anything else gets 401. Every request is kept.
@@ -136,7 +136,7 @@ class FakeGateway:
         return out
 
     def exported_spans(self) -> list[dict[str, Any]]:
-        """Every span the agent exported to ``/otlp/v1/traces``: its name, ids, attributes and the export's headers."""
+        """Every span the agent exported to ``/gateway/otlp/v1/traces``: its name, ids, attributes, headers."""
         from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
         out: list[dict[str, Any]] = []
