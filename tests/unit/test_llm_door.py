@@ -234,5 +234,5 @@ def test_the_host_is_compared_as_a_url_does(gw: AgentGateway, key: AgentKey) -> 
         gateway = Gateway(af, af.agent(AGENT, key)).with_llm_source(
             af.agent(AGENT, key).for_resource(af.issuer + "/gateway/llm")
         )
-        for url in ("https://ACME.authfi.io/llm/v1/x", "https://acme.authfi.io:443/llm/v1/x"):
+        for url in ("https://ACME.authfi.io/gateway/llm/v1/x", "https://acme.authfi.io:443/gateway/llm/v1/x"):
             assert gateway.source_for(url) is not gateway.source
