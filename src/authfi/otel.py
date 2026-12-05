@@ -1,4 +1,4 @@
-"""An agent's steps to AuthFI: an OpenTelemetry exporter for ``<issuer origin>/otlp/v1/traces``.
+"""An agent's steps to AuthFI: an OpenTelemetry exporter for ``<issuer origin>/gateway/otlp/v1/traces``.
 
 Install the ``otel`` extra, connect, and make one call for the framework::
 
@@ -53,7 +53,7 @@ __all__ = ["CONTENT_ATTRIBUTES", "AuthFISpanExporter", "StepAttributes", "endpoi
 
 _LOG = logging.getLogger("authfi.otel")
 
-TRACES_PATH = "/otlp/v1/traces"
+TRACES_PATH = "/gateway/otlp/v1/traces"
 
 #: GenAI attributes that carry what was said; AuthFI drops them on receipt, and this module before sending.
 CONTENT_ATTRIBUTES = frozenset(
@@ -74,7 +74,7 @@ _TOKEN_WAIT = 10.0
 
 
 def endpoint_for(source: TokenSource | AsyncTokenSource) -> str:
-    """``<issuer origin>/otlp/v1/traces`` for the project behind ``source``."""
+    """``<issuer origin>/gateway/otlp/v1/traces`` for the project behind ``source``."""
     project = getattr(source, "project", None)
     issuer = getattr(project, "issuer", None)
     if not isinstance(issuer, str):

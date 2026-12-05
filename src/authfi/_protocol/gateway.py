@@ -65,9 +65,9 @@ SCOPE_META = "io.authfi/scope"
 GOVERNANCE_ANNOTATION = "io.authfi/governance"
 #: What a model is told about a held call: the wait, never an instruction or an id.
 HOLD_MESSAGE = "This action is waiting for a person's approval in AuthFI."
-#: The gateway's own tool that issues a cloud credential handle (the MCP door, ``<issuer>/mcp``).
+#: The gateway's own tool that issues a cloud credential handle (the MCP door, ``<issuer>/gateway/mcp``).
 CLOUD_TOOL = "cloud.credentials"
-#: Where a handle's secret is redeemed, under the MCP door: ``<issuer>/mcp`` + this + ``/{credential_id}/secret``.
+#: Where a handle's secret is redeemed, under the MCP door: ``<issuer>/gateway/mcp`` + this + ``/{credential_id}/secret``.
 CLOUD_SECRET_PATH = "/cloud/credentials"
 
 # The shape of the gateway's hold message, which tests/fixtures/mcp/hold-result.json holds verbatim:
@@ -392,7 +392,7 @@ def cloud_secret_request(
     *,
     dpop: Callable[[str, str, str | None], str] | None = None,
 ) -> HttpRequest:
-    """``POST <issuer>/mcp/cloud/credentials/{credential_id}/secret``: the handle's secret, once, on the MCP door."""
+    """``POST <issuer>/gateway/mcp/cloud/credentials/{credential_id}/secret``: the handle's secret, once, on the MCP door."""
     if not credential_id.strip():
         raise ConfigurationError("cloud_secret needs the credential id the gateway issued")
     return HttpRequest(

@@ -72,7 +72,7 @@ class _Project(Protocol):
 class Destinations:
     """Where one credential may be sent, decided when the credential is made.
 
-    A credential for AuthFI itself (no resource, ``<issuer>/mcp``, the console) may go to the
+    A credential for AuthFI itself (no resource, ``<issuer>/gateway/mcp``, the console) may go to the
     issuer and the API origin, plus any ``send_to`` given. A credential for a customer's API may go
     only to ``send_to``, which is then required: its audience is that API, so it has no business
     anywhere else, AuthFI included.

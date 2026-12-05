@@ -495,7 +495,7 @@ class ClaudeAgentIntegration:
         Without the OpenTelemetry protocol types (extra ``otel``) the proxy cannot read an export, so it goes to AuthFI
         directly, and the spans name no agent.
         """
-        endpoint = origin_of(self.gateway.project.issuer) + "/otlp/v1/traces"
+        endpoint = origin_of(self.gateway.project.issuer) + "/gateway/otlp/v1/traces"
         if agent_names_available():
             endpoint = self._proxy.relay_traces(TraceRelay(endpoint, self._names.rewrite))
         else:
@@ -551,7 +551,7 @@ class ClaudeAgentIntegration:
         for no sub-agent tool, the ``claude_code`` preset or ``None`` for Claude Code's full set). Claude Code starts
         a sub-agent without asking ``can_use_tool``; every other tool you offer goes through it.
 
-        ``export_steps`` has Claude Code send its own trace to AuthFI (``<issuer origin>/otlp/v1/traces``),
+        ``export_steps`` has Claude Code send its own trace to AuthFI (``<issuer origin>/gateway/otlp/v1/traces``),
         authenticated by ``python -m authfi headers`` on every refresh, with prompts and tool content off
         unless ``capture_content``. Claude Code's trace export is a beta feature of Claude Code.
 

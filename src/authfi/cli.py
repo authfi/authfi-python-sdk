@@ -8,9 +8,9 @@
     authfi token
         the agent's current access token, on one line (a tool's apiKeyHelper)
     authfi login --issuer URL [--no-browser] [--reregister]
-        signs a person in once, in a browser, for the project's /llm door (needs authfi[login])
+        signs a person in once, in a browser, for the project's /gateway/llm door (needs authfi[login])
     authfi token --resource llm [--issuer URL]
-        a fresh person access token for /llm, one line (Claude Code's apiKeyHelper, run as ``python -I -m authfi``;
+        a fresh person access token for /gateway/llm, one line (Claude Code's apiKeyHelper, run as ``python -I -m authfi``;
         refuses to start otherwise: ``authfi login`` prints the exact command); bare ``token`` is the agent's
     authfi logout [--issuer URL] [--forget-allow]
         revokes the person's refresh token and deletes what is stored
@@ -68,7 +68,7 @@ def _parser() -> argparse.ArgumentParser:
         default=_login.DEFAULT_MIN_VALIDITY,
         help="seconds a reused token must still have left (--resource only)",
     )
-    login = commands.add_parser("login", help="sign a person in, for Claude Code's use of the /llm door")
+    login = commands.add_parser("login", help="sign a person in, for Claude Code's use of the /gateway/llm door")
     login.add_argument("--issuer", help="the project origin, such as https://acme.authfi.io")
     login.add_argument("--no-browser", action="store_true", help="print the address instead of opening a browser")
     login.add_argument("--reregister", action="store_true", help="register this machine's client again")

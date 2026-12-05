@@ -16,6 +16,6 @@ async with llama.guard():                                      # a token the gat
     answer = await agent.run("Describe pallets/flask's wiki")
 ```
 
-- **Model:** LlamaIndex's `Anthropic` LLM on `<issuer>/llm`. **Tools:** `McpToolSpec` on `<issuer>/mcp`, under the gateway's names.
+- **Model:** LlamaIndex's `Anthropic` LLM on `<issuer>/gateway/llm`. **Tools:** `McpToolSpec` on `<issuer>/gateway/mcp`, under the gateway's names.
 - **Approval:** a held tool waits for the person (`on_approval`, `approval_timeout`) and returns the answer or the refusal.
 - **Steps:** `llama.export_steps()`.

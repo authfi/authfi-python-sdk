@@ -109,7 +109,7 @@ _C = TypeVar("_C", "ClientCredentials", "AsyncClientCredentials")
 
 
 def _llm_credential(source: _C, kind: type[_C]) -> _C:
-    """``source``'s client, asking for a token for ``<issuer>/llm``, sent to AuthFI's origins only."""
+    """``source``'s client, asking for a token for ``<issuer>/gateway/llm``, sent to AuthFI's origins only."""
     config = source._config  # pyright: ignore[reportPrivateUsage]
     secret = config.auth.secret
     if secret is None:  # pragma: no cover - a machine client always has a secret
@@ -118,7 +118,7 @@ def _llm_credential(source: _C, kind: type[_C]) -> _C:
         source.project,  # pyright: ignore[reportArgumentType]
         config.auth.client_id,
         secret,
-        resource=source.project.issuer + "/llm",
+        resource=source.project.issuer + "/gateway/llm",
         scope=config.scope,
         auth_method=config.auth.method,  # type: ignore[arg-type]
         warn_without_resource=False,
@@ -197,7 +197,7 @@ class ClientCredentials(FrameworkCredential, TokenSource):
         return self._gateway
 
     def _for_llm_door(self) -> ClientCredentials:
-        """This client's token for the LLM door (``<issuer>/llm``): a token is for one door."""
+        """This client's token for the LLM door (``<issuer>/gateway/llm``): a token is for one door."""
         return _llm_credential(self, ClientCredentials)
 
     def __repr__(self) -> str:

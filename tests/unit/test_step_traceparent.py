@@ -248,7 +248,7 @@ def test_cloud_credentials_are_asked_for_by_the_step_executing(agent: AgentAuth,
         seen.append(request)
         return json_response(tool_answer(held_result("7f1c2a9e-5d1b-4f3a-9a77-2b0c8e1d4f00")))
 
-    platform.route("POST", "/mcp", door)
+    platform.route("POST", "/gateway/mcp", door)
     gateway = agent.gateway()
     gateway.cloud_credentials("prod", "deployer")
     assert seen[0].headers["traceparent"].endswith("-00")  # no step: the transport's own fresh value
@@ -353,7 +353,7 @@ def test_a_task_names_the_step_its_agent_has() -> None:
             task2.gateway().http_client().post(
                 gateway.mcp_url, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
             )
-    sent = [r["headers"]["traceparent"] for r in gateway.requests if r["path"] == "/mcp"]
+    sent = [r["headers"]["traceparent"] for r in gateway.requests if r["path"] == "/gateway/mcp"]
     assert sent[0] == STEP
     assert sent[1] != STEP and sent[1].endswith("-00")  # another agent's task has no step of this one's
 
@@ -373,13 +373,13 @@ def test_a_person_acting_token_and_a_resource_token_name_the_step_their_agent_ha
         agent = af.agent("agt_steps3", AgentKey.generate(kid="k3"))
         register_step_source(agent, lambda: (TRACE, SPAN))
         delegated = agent.token_as_user("priya@acme.com", binding_message="Refund order 4411")
-        own = agent.for_resource(gateway.issuer + "/mcp")
+        own = agent.for_resource(gateway.issuer + "/gateway/mcp")
         assert step_traceparent(delegated) == STEP
         assert step_traceparent(own) == STEP
         exchanged = agent.exchange(_person())
         assert step_traceparent(exchanged) == STEP
         assert (
-            step_traceparent(af.agent("agt_steps4", AgentKey.generate(kid="k4")).for_resource(gateway.issuer + "/mcp"))
+            step_traceparent(af.agent("agt_steps4", AgentKey.generate(kid="k4")).for_resource(gateway.issuer + "/gateway/mcp"))
             is None
         )
 
@@ -401,7 +401,7 @@ async def test_an_async_task_names_the_step_its_agent_has() -> None:
             other = af.agent("agt_asteps2", AgentKey.generate(kid="k2"))
             async with await other.task("support.refund", subject_token=person, params={"order": "4411"}) as task2:
                 await task2.gateway().http_client().post(gateway.mcp_url, json=body)
-    sent = [r["headers"]["traceparent"] for r in gateway.requests if r["path"] == "/mcp"]
+    sent = [r["headers"]["traceparent"] for r in gateway.requests if r["path"] == "/gateway/mcp"]
     assert sent[0] == STEP
     assert sent[1] != STEP and sent[1].endswith("-00")
 
@@ -415,12 +415,12 @@ async def test_an_async_person_acting_token_and_resource_token_name_the_step_the
             agent = af.agent("agt_asteps3", AgentKey.generate(kid="k3"))
             register_step_source(agent, lambda: (TRACE, SPAN))
             delegated = await agent.token_as_user("priya@acme.com", binding_message="Refund order 4411")
-            own = agent.for_resource(gateway.issuer + "/mcp")
+            own = agent.for_resource(gateway.issuer + "/gateway/mcp")
             assert step_traceparent(delegated) == STEP
             assert step_traceparent(own) == STEP
             assert step_traceparent(await agent.exchange(_person())) == STEP
             stranger = af.agent("agt_asteps4", AgentKey.generate(kid="k4"))
-            assert step_traceparent(stranger.for_resource(gateway.issuer + "/mcp")) is None
+            assert step_traceparent(stranger.for_resource(gateway.issuer + "/gateway/mcp")) is None
 
 
 def test_a_walk_through_a_loop_with_no_step_ends_with_none() -> None:
@@ -454,7 +454,7 @@ def test_the_credentials_made_from_an_agent_are_collected_with_their_last_refere
     with AgentGateway() as gateway, AuthFI(gateway.issuer) as af:
         agent = af.agent("agt_gc1", AgentKey.generate(kid="k1"))
         register_step_source(agent, lambda: (TRACE, SPAN))
-        _gone(lambda: agent.for_resource(gateway.issuer + "/mcp"))
+        _gone(lambda: agent.for_resource(gateway.issuer + "/gateway/mcp"))
         _gone(lambda: agent.token_as_user("priya@acme.com", binding_message="Refund order 4411"))
         _gone(lambda: agent.exchange(_person()))
         tasks: list[Any] = []
@@ -476,7 +476,7 @@ async def test_the_async_credentials_made_from_an_agent_are_collected_with_their
         async with AsyncAuthFI(gateway.issuer) as af:
             agent = af.agent("agt_gc2", AgentKey.generate(kid="k2"))
             register_step_source(agent, lambda: (TRACE, SPAN))
-            _gone(lambda: agent.for_resource(gateway.issuer + "/mcp"))
+            _gone(lambda: agent.for_resource(gateway.issuer + "/gateway/mcp"))
             delegated = await agent.token_as_user("priya@acme.com", binding_message="Refund order 4411")
             key, ref = id(delegated), weakref.ref(delegated)
             assert key in _parents

@@ -8,7 +8,7 @@ It signs in as the agent the environment names (:func:`authfi.connect_async`: a 
 bound to their device, ``AUTHFI_ISSUER``, ``AUTHFI_AGENT_ID`` and the device's evidence), starts the loopback model
 proxy that :mod:`authfi.claude_agent` uses, and runs the interactive ``claude`` with its model calls pointed at the
 proxy. Every call leaves this process with the agent's credential, bound to its key and proved on each request, for
-the project's AI gateway (its model routes under ``<issuer>/llm/v1``). Claude Code is given a placeholder key that the
+the project's AI gateway (its model routes under ``<issuer>/gateway/llm/v1``). Claude Code is given a placeholder key that the
 proxy drops; it never holds the agent's key or token, and no Anthropic account, subscription or API key is used.
 
 Claude Code also asks for ``POST /v1/messages/count_tokens``, ``GET /v1/models`` (only with gateway model discovery on)

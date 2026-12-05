@@ -70,7 +70,7 @@ def test_the_model_calls_the_gateway_with_the_agents_token(
 
     assert answer.content == "Refund sent."
     (request,) = fake.model_requests()
-    assert request["path"] == "/llm/v1/messages"
+    assert request["path"] == "/gateway/llm/v1/messages"
     assert request["headers"]["authorization"] == "Bearer tok-minted-1"
     assert request["headers"]["x-request-id"].startswith(f"{integration.run_id}.")
     assert request["json"]["model"] == "claude-haiku-5-5"
@@ -263,7 +263,7 @@ def test_export_steps_sends_the_runs_to_authfi_and_not_to_langsmith(
     # The spans go to the MCP door's token, never the LLM door's: one token on every span, and none of them leaks.
     assert len({s["headers"]["authorization"] for s in steps}) == 1
     assert all(s["headers"]["authorization"].startswith("Bearer tok-minted-") for s in steps)
-    posted = b"".join(r["body"] for r in fake.requests if r["path"] == "/otlp/v1/traces")
+    posted = b"".join(r["body"] for r in fake.requests if r["path"] == "/gateway/otlp/v1/traces")
     assert all(token.encode() not in posted for token in fake.minted)
     assert (b"99417" in posted) is capture_content
 

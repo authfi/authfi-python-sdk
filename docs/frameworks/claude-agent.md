@@ -22,8 +22,8 @@ async with ClaudeSDKClient(options) as client:
 ```
 
 - **Model:** Claude Code's model calls leave your process through a loopback proxy that sends them to
-  `<issuer>/llm` with the agent's token. Claude Code holds no key or token.
-- **Tools:** the gateway's tools through `<issuer>/mcp`. A held call waits in `wait_for_decision` and is sent again
+  `<issuer>/gateway/llm` with the agent's token. Claude Code holds no key or token.
+- **Tools:** the gateway's tools through `<issuer>/gateway/mcp`. A held call waits in `wait_for_decision` and is sent again
   with the approval.
 - **Steps:** `options(export_steps=True)`.
 

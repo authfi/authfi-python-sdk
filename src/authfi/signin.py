@@ -327,7 +327,7 @@ class WebApp:
     ) -> PendingSignIn:
         """A new sign-in: PKCE S256, ``state`` and ``nonce``. Send the browser to ``pending.url``.
 
-        ``resource`` (RFC 8707) asks for tokens addressed to one API of the project, such as its ``/llm`` door.
+        ``resource`` (RFC 8707) asks for tokens addressed to one API of the project, such as its ``/gateway/llm`` door.
         """
         return self._config.start(self.project.metadata(), scope, acr_values, max_age, login_hint, prompt, resource)
 

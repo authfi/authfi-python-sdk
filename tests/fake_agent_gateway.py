@@ -1,6 +1,6 @@
 """The fake gateway with the platform's agent security on: DPoP, tasks (mandates), acting for a person, cloud.
 
-It extends :class:`tests.fake_gateway.FakeGateway` (the same ``/mcp`` tools, holds and refusals) with what the
+It extends :class:`tests.fake_gateway.FakeGateway` (the same ``/gateway/mcp`` tools, holds and refusals) with what the
 platform does on the routes in ``plans/sdk-platform-routes.md``. It re-derives everything it checks from the bytes
 it receives, so it is not the SDK grading itself:
 
@@ -12,7 +12,7 @@ it receives, so it is not the SDK grading itself:
 - Proofs are checked as the kernel does: ``typ``, the embedded key and its algorithm, ``htm``, ``htu``, ``iat``
   within 60 seconds, a ``jti`` seen once, ``ath`` for a token, and a server nonce when ``nonce`` is set
   (``use_dpop_nonce`` with ``DPoP-Nonce``: 400 at the token endpoint, 401 at a resource).
-- ``/mcp`` and ``/llm``: a bound token is refused as Bearer (``token_dpop_proof_required``);
+- ``/gateway/mcp`` and ``/gateway/llm``: a bound token is refused as Bearer (``token_dpop_proof_required``);
   a task's root is a bound token whose tools, budget and life decide each call (EMDT005, EMDT006, EMDT004).
 """
 
@@ -180,7 +180,7 @@ class AgentGateway(FakeGateway):
         claims: dict[str, Any] = {
             "iss": self.issuer,
             "sub": subject or client,
-            "aud": aud or self.issuer + "/mcp",
+            "aud": aud or self.issuer + "/gateway/mcp",
             "iat": now,
             "exp": now + self.token_lifetime,
             "jti": uuid.uuid4().hex,
@@ -307,7 +307,7 @@ class AgentGateway(FakeGateway):
             return None, unauth
         # A token is for one door: /mcp refuses one minted for /llm and /llm one minted for /mcp. A mandate root
         # (a task) is the exemption: both doors accept it.
-        door = "/llm" if path == "/llm" or path.startswith("/llm/") else "/mcp"
+        door = "/gateway/llm" if path == "/gateway/llm" or path.startswith("/llm/") else "/gateway/mcp"
         if info["kind"] != "task" and info["claims"]["aud"] != self.issuer + door:
             self.wrong_door.append((door, info["claims"]["aud"]))
             return None, unauth
@@ -329,7 +329,7 @@ class AgentGateway(FakeGateway):
                 return 401, {}, b'{"error":"invalid_client"}'
             return 200, {}, json.dumps({"auth_req_id": "ciba-1", "expires_in": 300, "interval": 1}).encode()
         run: str | None = None
-        if path == "/mcp" or path.startswith("/mcp/") or path == "/llm" or path.startswith("/llm/"):
+        if path == "/gateway/mcp" or path.startswith("/mcp/") or path == "/gateway/llm" or path.startswith("/llm/"):
             info, refusal = self._credential("POST", path, headers)
             if refusal is not None:
                 return refusal
@@ -337,7 +337,7 @@ class AgentGateway(FakeGateway):
             run = self._run_of(info)
             with self._lock:
                 self.run_calls.append((path, run, headers["authorization"].partition(" ")[0].lower()))
-            if self.model_proof and path.startswith("/llm/v1/") and not info.get("jkt"):
+            if self.model_proof and path.startswith("/gateway/llm/v1/") and not info.get("jkt"):
                 self.unproven_model_calls.append(path)
                 refusal_body = {"error": {"type": "permission_error", "code": "EMODEL020", "message": "unproven"}}
                 return 403, {}, json.dumps(refusal_body).encode()
@@ -350,7 +350,7 @@ class AgentGateway(FakeGateway):
             if path.startswith(CLOUD_SECRET_PREFIX) and path.endswith("/secret"):
                 return self._redeem(path[len(CLOUD_SECRET_PREFIX) : -len("/secret")])
             message: dict[str, Any] = {}
-            if path == "/mcp" and body:
+            if path == "/gateway/mcp" and body:
                 parsed: Any = json.loads(body)
                 message = cast(dict[str, Any], parsed) if isinstance(parsed, dict) else {}
             call_params: Any = message.get("params")
@@ -521,7 +521,7 @@ class AgentGateway(FakeGateway):
         agent = form.get("client_id", "")
         if grant == "client_credentials":
             resource = form.get("resource", "").rstrip("/")
-            if resource.startswith(self.issuer) and resource not in (self.issuer + "/mcp", self.issuer + "/llm"):
+            if resource.startswith(self.issuer) and resource not in (self.issuer + "/gateway/mcp", self.issuer + "/gateway/llm"):
                 return 400, {}, b'{"error":"invalid_target"}'
             token, _ = self._mint("agent", agent, jkt, aud=resource or None)
             kind = "DPoP" if jkt and self.bind else "Bearer"
@@ -566,7 +566,7 @@ class AgentGateway(FakeGateway):
         if "authorization_details" in form:
             return self._task(form, jkt)
         resource = form.get("resource")
-        if resource and resource.rstrip("/") != self.issuer + "/mcp":
+        if resource and resource.rstrip("/") != self.issuer + "/gateway/mcp":
             reason = {"error": "invalid_target", "error_description": "audience_not_gateway"}
             return 400, {}, json.dumps(reason).encode()
         actor = self.issued.get(form.get("actor_token", ""))

@@ -70,7 +70,7 @@ def test_an_agent_cannot_hold_a_customer_apis_token_by_default(af: AuthFI, aaf: 
         AgentAuth(af, AGENT, key, send_to=[API])  # type: ignore[call-overload]  # pyright: ignore[reportCallIssue]
     with pytest.raises(TypeError):
         af.agent(AGENT, key, send_to=[API])  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
-    assert af.agent(AGENT, key, resource=af.issuer + "/mcp").resource == af.issuer + "/mcp"
+    assert af.agent(AGENT, key, resource=af.issuer + "/gateway/mcp").resource == af.issuer + "/gateway/mcp"
 
 
 def test_authfi_endpoints_get_the_authfi_token_even_after_a_customer_token_was_minted(
@@ -84,8 +84,8 @@ def test_authfi_endpoints_get_the_authfi_token_even_after_a_customer_token_was_m
     agent.approval("apr-1")
     agent.exchange(Secret(platform.access_token(sub="usr_7")))
 
-    assert platform.bearer_audiences == [af.issuer + "/mcp", af.issuer + "/mcp"]
-    assert platform.actor_audiences == [af.issuer + "/mcp"]
+    assert platform.bearer_audiences == [af.issuer + "/gateway/mcp", af.issuer + "/gateway/mcp"]
+    assert platform.actor_audiences == [af.issuer + "/gateway/mcp"]
 
 
 def test_a_0_1_agent_made_for_a_customer_url_still_sends_authfi_its_own_token(
@@ -98,8 +98,8 @@ def test_a_0_1_agent_made_for_a_customer_url_still_sends_authfi_its_own_token(
     legacy.transaction_token("refund")
     legacy.approval("apr-1")
     legacy.exchange(Secret(platform.access_token(sub="usr_7")), send_to=[API])
-    assert platform.bearer_audiences == [platform.issuer + "/mcp", platform.issuer + "/mcp"]
-    assert platform.actor_audiences == [platform.issuer + "/mcp"]
+    assert platform.bearer_audiences == [platform.issuer + "/gateway/mcp", platform.issuer + "/gateway/mcp"]
+    assert platform.actor_audiences == [platform.issuer + "/gateway/mcp"]
 
 
 async def test_the_async_agent_sends_authfi_its_own_token_too(
@@ -110,8 +110,8 @@ async def test_the_async_agent_sends_authfi_its_own_token_too(
     await agent.transaction_token("refund")
     await agent.approval("apr-1")
     await agent.exchange(Secret(platform.access_token(sub="usr_7")))
-    assert platform.bearer_audiences == [aaf.issuer + "/mcp", aaf.issuer + "/mcp"]
-    assert platform.actor_audiences == [aaf.issuer + "/mcp"]
+    assert platform.bearer_audiences == [aaf.issuer + "/gateway/mcp", aaf.issuer + "/gateway/mcp"]
+    assert platform.actor_audiences == [aaf.issuer + "/gateway/mcp"]
 
 
 # --- an approval request signs a new assertion every time it is sent ----------------------------------

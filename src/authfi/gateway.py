@@ -1,6 +1,6 @@
 """The AuthFI gateways, read the same way by every framework adapter.
 
-``<issuer>/mcp`` is the MCP gateway (governed tools) and the AI gateway (model calls). A
+``<issuer>/gateway/mcp`` is the MCP gateway (governed tools) and the AI gateway (model calls). A
 :class:`Gateway` gives an agent's credential to any HTTP client that talks to them, reads what the
 gateway answered (:class:`ToolOutcome`), and asks for cloud credentials::
 
@@ -85,8 +85,8 @@ __all__ = [
 
 ModelApi = Literal["anthropic", "openai"]
 
-#: Where the LLM door's model routes begin, under its own resource (``<issuer>/llm``).
-MODEL_PATH_PREFIX = "/llm/v1/"
+#: Where the LLM door's model routes begin, under its own resource (``<issuer>/gateway/llm``).
+MODEL_PATH_PREFIX = "/gateway/llm/v1/"
 
 #: The JSON-RPC error an MCP client gets when the gateway refuses the token (see ``mcp_client_factory``).
 TOKEN_REFUSED_RPC_CODE = -32001
@@ -400,15 +400,15 @@ class _AsyncDoorSource(AsyncTokenSource):
 class _GatewayBase:
     def __init__(self, project: AuthFI | AsyncAuthFI) -> None:
         self._project = project
-        #: ``<issuer>/mcp``: the MCP door (tools and cloud credentials).
-        self.mcp_url = project.issuer + "/mcp"
-        #: ``<issuer>/llm``: the LLM door (model calls), and the base URL of the Anthropic API.
-        self.llm_url = project.issuer + "/llm"
+        #: ``<issuer>/gateway/mcp``: the MCP door (tools and cloud credentials).
+        self.mcp_url = project.issuer + "/gateway/mcp"
+        #: ``<issuer>/gateway/llm``: the LLM door (model calls), and the base URL of the Anthropic API.
+        self.llm_url = project.issuer + "/gateway/llm"
         self._mcp_path = urlsplit(self.mcp_url).path
         self._calls = IdempotencyLedger()
 
     def model_base_url(self, api: ModelApi) -> str:
-        """The base URL to give a provider SDK: ``<issuer>/llm`` for Anthropic, ``<issuer>/llm/v1`` for OpenAI."""
+        """The base URL to give a provider SDK: ``<issuer>/gateway/llm`` for Anthropic, ``<issuer>/gateway/llm/v1`` for OpenAI."""
         if api == "anthropic":
             return self.llm_url
         if api == "openai":
@@ -416,7 +416,7 @@ class _GatewayBase:
         raise ConfigurationError(f"the AI gateway speaks the anthropic and openai APIs, not {api!r}")
 
     def _at_llm_door(self, url: str) -> bool:
-        """Whether ``url`` is on the LLM door: ``<issuer>/llm`` or below it.
+        """Whether ``url`` is on the LLM door: ``<issuer>/gateway/llm`` or below it.
 
         On this project's own origin a path that could name either door once a client normalizes it (dot segments,
         percent-encoding, an empty segment) is refused, never guessed: the wrong door must never get a token.
@@ -612,7 +612,7 @@ class Gateway(_GatewayBase):
     def with_llm_source(self, source: TokenSource) -> Gateway:
         """The same gateway with ``source`` as the credential for model calls: a token minted for ``llm_url``.
 
-        It is never used for ``/mcp``, and the ``/mcp`` credential is never used for ``/llm``.
+        It is never used for ``/gateway/mcp``, and the ``/gateway/mcp`` credential is never used for ``/gateway/llm``.
         """
         return Gateway(self.project, self.source, llm=source)
 

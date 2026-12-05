@@ -24,7 +24,7 @@ async with oa.mcp_server() as tools:
         result = await Runner.run(agent, state, run_config=config)
 ```
 
-- **Model** through `<issuer>/llm`, **tools** through `<issuer>/mcp`, with the agent's token on each request.
+- **Model** through `<issuer>/gateway/llm`, **tools** through `<issuer>/gateway/mcp`, with the agent's token on each request.
 - **Approval** is the SDK's own interruption: `resolve()` approves a paused call only once AuthFI has decided it.
 - **Tracing:** `configure_tracing()` keeps content out of traces; `export_steps()` sends the steps to AuthFI.
 

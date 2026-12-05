@@ -17,9 +17,9 @@ from authfi import AgentKey, AuthFI, untrusted_input
 from authfi._protocol.input_source import is_model_request, request_is_untrusted
 from tests.fake_gateway import FakeGateway
 
-MESSAGES = "/llm/v1/messages"
-CHAT = "/llm/v1/chat/completions"
-RESPONSES = "/llm/v1/responses"
+MESSAGES = "/gateway/llm/v1/messages"
+CHAT = "/gateway/llm/v1/chat/completions"
+RESPONSES = "/gateway/llm/v1/responses"
 AGENT = "agt_src1"
 
 
@@ -109,7 +109,7 @@ def test_an_app_can_mark_a_block_of_work_and_the_mark_goes_with_it_only() -> Non
 def test_only_the_gateways_model_routes_are_read() -> None:
     assert is_model_request(MESSAGES) and is_model_request(CHAT) and is_model_request(RESPONSES)
     assert (
-        not is_model_request("/mcp") and not is_model_request("/llm/v1/models") and not is_model_request("/v1/messages")
+        not is_model_request("/gateway/mcp") and not is_model_request("/gateway/llm/v1/models") and not is_model_request("/v1/messages")
     )
 
 

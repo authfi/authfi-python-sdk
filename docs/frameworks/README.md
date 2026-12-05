@@ -20,6 +20,6 @@ af = authfi.connect_async()      # authfi.connect() for blocking code (LangChain
 | LlamaIndex | `pip install "authfi[llama-index]"` | [llama-index](llama-index.md) |
 
 Start with the [quickstart](../quickstart.md). Every page has the same four parts: models go through
-`<issuer>/llm`, tools through `<issuer>/mcp`, a call a person must approve pauses and resumes on the person's
+`<issuer>/gateway/llm`, tools through `<issuer>/gateway/mcp`, a call a person must approve pauses and resumes on the person's
 decision, and `export_steps()` (extra `otel`) sends the framework's steps to AuthFI. The token is attached to each
 request by the integration and never appears in a framework setting or a trace.

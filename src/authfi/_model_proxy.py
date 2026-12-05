@@ -70,7 +70,7 @@ _FORMAT_ROUTES = {"anthropic": ROUTES, "openai": OPENAI_ROUTES}
 #: program has a fallback (Claude Code estimates token counts itself, and lists its own models).
 _NOT_OFFERED = frozenset({("POST", "/v1/messages/count_tokens"), ("GET", "/v1/models"), ("HEAD", "/api/hello")})
 #: The route of Claude Code's trace export, served only after :meth:`ModelProxy.relay_traces`.
-TRACE_ROUTE = ("POST", "/otlp/v1/traces")
+TRACE_ROUTE = ("POST", "/gateway/otlp/v1/traces")
 #: The most of a trace export's body that is read (a model request carries a conversation; an export carries spans).
 _MAX_TRACE_BODY = 4 * 1024 * 1024
 #: The headers of a trace export that are sent on. The body is sent decoded, so its Content-Encoding is not one.

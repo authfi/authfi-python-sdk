@@ -79,7 +79,7 @@ def test_what_the_framework_already_set_is_kept() -> None:
 def test_register_adds_the_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
     platform = AgentPlatform()
     with authfi.AuthFI(platform.issuer, http_client=platform.client()) as af:
-        m2m = af.client_credentials("app", authfi.Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", authfi.Secret("s"), resource=platform.issuer + "/gateway/mcp")
         p = TracerProvider()
         authfi_otel.register(m2m, tracer_provider=p)
         kinds = [type(x).__name__ for x in p._active_span_processor._span_processors]  # pyright: ignore[reportPrivateUsage]
@@ -208,7 +208,7 @@ def test_the_exporter_redacts_even_when_content_capture_is_on() -> None:
             return SpanExportResult.SUCCESS
 
     with authfi.AuthFI(platform.issuer, http_client=platform.client()) as af:
-        m2m = af.client_credentials("app", authfi.Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", authfi.Secret("s"), resource=platform.issuer + "/gateway/mcp")
         real_token = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJhZ3RfMSJ9.c2lnbmF0dXJlLWJ5dGVz"
         for capture in (True, False):
             sent.clear()
@@ -231,7 +231,7 @@ def test_a_real_agent_token_never_reaches_the_collector() -> None:
     try:
         platform = AgentPlatform(issuer=collector.origin)
         with authfi.AuthFI(platform.issuer, http_client=platform.client()) as af:
-            m2m = af.client_credentials("app", authfi.Secret("hunter2-secret"), resource=platform.issuer + "/mcp")
+            m2m = af.client_credentials("app", authfi.Secret("hunter2-secret"), resource=platform.issuer + "/gateway/mcp")
             platform.route(
                 "POST",
                 "/oauth/token",

@@ -47,7 +47,7 @@ graph = af.langgraph()
 
 It reads `AUTHFI_ISSUER`, then `AUTHFI_AGENT_ID` with `AUTHFI_AGENT_KEY_FILE` (an agent, and the default
 when both are set) or `AUTHFI_CLIENT_ID` with `AUTHFI_CLIENT_SECRET` (a machine client; its token is for
-`<issuer>/mcp`, or `AUTHFI_CLIENT_RESOURCE`). A missing variable is a `ConfigurationError` that names it.
+`<issuer>/gateway/mcp`, or `AUTHFI_CLIENT_RESOURCE`). A missing variable is a `ConfigurationError` that names it.
 A new agent has no approved configuration version yet. While a person has an observation window open for it in
 the console, `AUTHFI_CONFIG_OBSERVE=1` (or `authfi.connect(observe=True)`) signs its instance in naming no version,
 so what it does can be observed and a version approved from it. Without a window the platform refuses it, and the
@@ -79,7 +79,7 @@ pip install "authfi[otel]"
 ```
 
 One call per integration sends the agent's steps (which agent ran, which tool, which model call, how long, how
-it ended) to `<issuer origin>/otlp/v1/traces`, over OTLP/HTTP protobuf:
+it ended) to `<issuer origin>/gateway/otlp/v1/traces`, over OTLP/HTTP protobuf:
 
 ```python
 af.langgraph().export_steps()            # also .langchain(), .openai_agents(), .adk()
@@ -308,8 +308,8 @@ run). The proxy sends each call to the AI gateway with your process's credential
 on every request, and the call's `X-Request-Id`. The model calls and the tools are therefore one run of the
 key (`gateway_run_id`), and the gateway admits them while its model proof check (`MCP_MODEL_PROOF_CHECK`) is
 enforced. The proxy forwards exactly one request, `POST /v1/messages` (the Anthropic Messages API, which is all
-Claude Code calls), to `<issuer>/llm/v1/messages`. Every other method and path answers 404 and is never sent on:
-not the other model routes, not `/mcp`, not `/v1/cloud/credentials`. That matters because the proxy's address
+Claude Code calls), to `<issuer>/gateway/llm/v1/messages`. Every other method and path answers 404 and is never sent on:
+not the other model routes, not `/gateway/mcp`, not `/v1/cloud/credentials`. That matters because the proxy's address
 (it holds a secret made for the run) is in the environment of every tool Claude Code runs. The proxy drops whatever
 credential Claude Code sends, and passes its `User-Agent` on, so the call's client in the call tape is Claude
 Code's. Claude Code is given a placeholder key (`echo authfi-loopback` is its `apiKeyHelper`), which is no

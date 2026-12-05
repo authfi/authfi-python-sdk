@@ -107,9 +107,9 @@ def one_span(provider: TracerProvider, **attributes: Any) -> Any:
 
 def test_the_endpoint_is_the_issuers_origin_and_the_otlp_traces_path(platform: Platform, clock: FakeClock) -> None:
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
-        assert authfi_otel.endpoint_for(m2m) == platform.issuer + "/otlp/v1/traces"
-        assert authfi_otel.exporter(m2m).endpoint == platform.issuer + "/otlp/v1/traces"
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
+        assert authfi_otel.endpoint_for(m2m) == platform.issuer + "/gateway/otlp/v1/traces"
+        assert authfi_otel.exporter(m2m).endpoint == platform.issuer + "/gateway/otlp/v1/traces"
 
 
 def test_a_credential_that_does_not_name_its_project_has_no_endpoint() -> None:
@@ -129,7 +129,7 @@ def test_each_export_carries_the_current_token_and_the_agents_spans(
     platform: Platform, collector: Collector, clock: FakeClock
 ) -> None:
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-        m2m = af.client_credentials("app_batch", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app_batch", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         m2m.start_run("run-a")
         provider = TracerProvider()
         provider.add_span_processor(authfi_otel.StepAttributes(m2m))
@@ -168,7 +168,7 @@ def test_the_agents_id_tags_its_spans(platform: Platform, collector: Collector) 
 
 def test_a_span_that_names_its_own_agent_keeps_it_out_of_our_hands(platform: Platform, clock: FakeClock) -> None:
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         provider, memory = provider_with(m2m)
         one_span(provider, **{"authfi.run_id": "framework-run", "authfi.client_id": "framework"})
         (finished,) = memory.get_finished_spans()
@@ -191,7 +191,7 @@ CONTENT = {
 
 def export_with_content(platform: Platform, clock: FakeClock, *, capture_content: bool) -> Any:
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         provider, memory = provider_with(m2m)
         tracer = provider.get_tracer("test")
         with tracer.start_as_current_span("chat", attributes={**CONTENT, "gen_ai.request.model": "claude"}) as span:
@@ -242,7 +242,7 @@ def test_a_refusal_from_authfi_is_a_failed_export_not_an_exception(
 ) -> None:
     collector.status = status
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         provider, memory = provider_with(m2m)
         one_span(provider)
         exporter = authfi_otel.exporter(m2m)
@@ -257,10 +257,10 @@ def test_the_token_is_never_sent_to_a_host_the_credential_may_not_reach(
     elsewhere = Collector()
     try:
         with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-            m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+            m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
             provider, memory = provider_with(m2m)
             one_span(provider)
-            exporter = authfi_otel.exporter(m2m, endpoint=elsewhere.origin + "/otlp/v1/traces")
+            exporter = authfi_otel.exporter(m2m, endpoint=elsewhere.origin + "/gateway/otlp/v1/traces")
             assert exporter.export(memory.get_finished_spans()) is SpanExportResult.FAILURE
             exporter.shutdown()
         assert not elsewhere.exports  # it is listening, and was sent nothing
@@ -274,7 +274,7 @@ def test_an_export_without_a_token_is_a_failed_export(
 ) -> None:
     platform.route("POST", "/oauth/token", json_response({"error": "invalid_client"}, status=401))
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         provider, memory = provider_with(m2m)
         one_span(provider)
         exporter = authfi_otel.exporter(m2m)
@@ -290,7 +290,7 @@ async def test_an_asyncio_credential_renews_its_token_on_its_own_loop(
     platform: Platform, collector: Collector, clock: FakeClock
 ) -> None:
     async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         await m2m.token()  # the credential's loop is now known
         provider, memory = provider_with(m2m)
         one_span(provider)
@@ -306,7 +306,7 @@ async def test_an_asyncio_credential_that_has_not_run_cannot_be_asked_for_a_toke
     platform: Platform, collector: Collector, clock: FakeClock
 ) -> None:
     async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         provider, memory = provider_with(m2m)
         one_span(provider)
         exporter = authfi_otel.exporter(m2m)
@@ -319,7 +319,7 @@ async def test_an_asyncio_credential_whose_loop_has_closed_cannot_export(
     platform: Platform, collector: Collector, clock: FakeClock
 ) -> None:
     async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         provider, memory = provider_with(m2m)
         one_span(provider)
         closed = asyncio.new_event_loop()
@@ -335,7 +335,7 @@ async def test_an_asyncio_credential_whose_loop_has_closed_cannot_export(
 
 def test_register_adds_the_exporter_to_the_given_provider_once(platform: Platform, clock: FakeClock) -> None:
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         provider = TracerProvider()
         assert authfi_otel.register(m2m, tracer_provider=provider) is provider
         processors = len(provider._active_span_processor._span_processors)
@@ -347,7 +347,7 @@ def test_register_adds_the_exporter_to_the_given_provider_once(platform: Platfor
 
 def test_register_sends_a_spans_to_authfi(platform: Platform, collector: Collector, clock: FakeClock) -> None:
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         m2m.start_run("run-c")
         provider = authfi_otel.register(m2m, tracer_provider=TracerProvider())
         one_span(provider, **{"gen_ai.input.messages": "secret"})
@@ -370,7 +370,7 @@ def test_register_uses_the_global_sdk_provider_or_makes_one(
     monkeypatch.setattr(trace, "get_tracer_provider", lambda: holder[0])
     monkeypatch.setattr(trace, "set_tracer_provider", set_provider)
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         made = authfi_otel.register(m2m, resource_attributes={"service.name": "research"})
         assert isinstance(made, TracerProvider)
         assert holder[0] is made
@@ -388,7 +388,7 @@ def test_register_refuses_a_provider_it_cannot_add_a_processor_to(
 
     monkeypatch.setattr(trace, "get_tracer_provider", lambda: Foreign())
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         with pytest.raises(ConfigurationError, match="tracer_provider"):
             authfi_otel.register(m2m)
 
@@ -400,13 +400,13 @@ def test_a_gateway_call_inside_a_step_carries_that_steps_trace(platform: Platfor
     seen: list[httpx.Request] = []
 
     def server(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/mcp":
+        if request.url.path == "/gateway/mcp":
             seen.append(request)
             return json_response({"jsonrpc": "2.0", "id": 1, "result": {}})
         return platform(request)
 
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
-        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
         gateway = m2m.gateway()
         client = gateway.http_client()
         client._transport = httpx.MockTransport(server)
@@ -447,7 +447,7 @@ class _Bound(authfi.TokenSource):
 
 
 def _exporter_for(source: authfi.TokenSource, collector: Collector) -> authfi_otel.AuthFISpanExporter:
-    return authfi_otel.AuthFISpanExporter(source, endpoint=collector.origin + "/otlp/v1/traces")
+    return authfi_otel.AuthFISpanExporter(source, endpoint=collector.origin + "/gateway/otlp/v1/traces")
 
 
 def test_an_export_the_server_refuses_for_want_of_its_nonce_is_sent_once_more_with_it(collector: Collector) -> None:

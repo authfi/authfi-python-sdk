@@ -183,7 +183,7 @@ def test_a_cold_agent_on_a_custom_domain_asks_the_machine_api_host(key: AgentKey
         outcome = af.agent(AGENT, key).gateway().cloud_credentials("prod", "admin")
     assert outcome.kind == "issued"
     # The cloud tool and its redeem are on the MCP door, which is the issuer's own host, not the machine API host.
-    assert hosts(platform, "POST", "/mcp") == ["login.acme.com"]
+    assert hosts(platform, "POST", "/gateway/mcp") == ["login.acme.com"]
     assert hosts(platform, "POST", "/mcp/cloud/credentials/c1/secret") == ["login.acme.com"]
 
 
@@ -205,7 +205,7 @@ async def test_a_cold_async_agent_on_a_custom_domain_asks_the_machine_api_host(k
         agent = aaf.agent(AGENT, key)
         await agent.gateway().cloud_credentials("prod", "admin")
         await agent.transaction_token("refund")
-    assert hosts(platform, "POST", "/mcp") == ["login.acme.com"]
+    assert hosts(platform, "POST", "/gateway/mcp") == ["login.acme.com"]
     assert hosts(platform, "POST", "/apis/regional/v1/ai/auth/transaction-token") == ["acme.authfi.io"]
 
 

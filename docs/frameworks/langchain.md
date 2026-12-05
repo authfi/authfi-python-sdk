@@ -12,7 +12,7 @@ model = af.langchain().chat_model("claude-haiku-5-5", max_tokens=512)
 print(model.invoke("Summarise the open refunds").content)
 ```
 
-- **Model:** a `ChatAnthropic` whose calls go to `<issuer>/llm` with the agent's token and no provider key. It takes
+- **Model:** a `ChatAnthropic` whose calls go to `<issuer>/gateway/llm` with the agent's token and no provider key. It takes
   `ChatAnthropic`'s arguments except credentials and addresses.
 - **Tracing:** `af.langchain().configure_tracing()` keeps prompts and answers out of LangSmith.
   `export_steps()` sends the steps to AuthFI.

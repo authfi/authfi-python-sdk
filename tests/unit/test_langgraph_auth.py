@@ -39,7 +39,7 @@ class Deployment:
         )
         self.project = AsyncAuthFI(self.platform.issuer, http_client=self.platform.async_client())
         self.service = self.project.client_credentials(
-            "app_graphs", Secret("s"), resource=self.platform.issuer + "/mcp"
+            "app_graphs", Secret("s"), resource=self.platform.issuer + "/gateway/mcp"
         )
         self.auth = create_auth(self.project, self.service, audience=[AUDIENCE])
 

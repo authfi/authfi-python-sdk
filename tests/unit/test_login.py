@@ -39,7 +39,7 @@ from authfi.errors import InvalidCallback, OAuthError
 from tests.support import Platform, b64url, json_response
 
 ISSUER = "https://acme.authfi.io"
-LLM = ISSUER + "/llm"
+LLM = ISSUER + "/gateway/llm"
 REGISTER = "/oauth/register"
 
 
@@ -96,7 +96,7 @@ class FakeAS:
         self.issued = 0
         self.rebinding_status = 0
         self.expires_in = 900
-        self.aud: list[str] = [platform.issuer + "/llm"]
+        self.aud: list[str] = [platform.issuer + "/gateway/llm"]
         platform.route("POST", REGISTER, self.register)
         platform.route("POST", "/oauth/token", self.token)
         platform.route("POST", "/oauth/token/revoke", self.revoke)
@@ -404,7 +404,7 @@ def test_a_registration_answer_that_issues_a_secret_is_refused() -> None:
 def test_a_token_for_another_door_is_not_kept(
     platform: Platform, server: FakeAS, vault: MemoryVault, config_dir: Path
 ) -> None:
-    server.aud = [ISSUER + "/mcp"]
+    server.aud = [ISSUER + "/gateway/mcp"]
     with pytest.raises(LoginError) as caught:
         _login.login(runtime(platform, vault, config_dir, opener=browser(server)), ISSUER, timeout=10)
     assert caught.value.code == "wrong_audience"
@@ -1154,7 +1154,7 @@ def test_the_issuer_and_the_resource_come_from_discovery_not_from_the_typed_host
     rt = runtime(platform, vault, config_dir, opener=opener)
     assert _login.login(rt, ISSUER, timeout=10) == 0
     query = {k: v[0] for k, v in parse_qs(urlsplit(seen[0]).query).items()}
-    assert query["resource"] == CUSTOM + "/llm"
+    assert query["resource"] == CUSTOM + "/gateway/llm"
     data = json.loads((config_dir / "login.json").read_text())
     assert data["default_issuer"] == CUSTOM and data["aliases"] == {ISSUER: CUSTOM}
     assert vault.get(_login.slot(CUSTOM, config_dir), "refresh") in server.live
@@ -1164,9 +1164,9 @@ def test_the_issuer_and_the_resource_come_from_discovery_not_from_the_typed_host
     token = _login.access_token(runtime(platform, vault, config_dir), ISSUER)
     assert token and platform.requests == []
     # the tool's base URL must name the issuer the token is for, not the alias that was typed
-    _login.access_token(runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": CUSTOM + "/llm"}), ISSUER)
+    _login.access_token(runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": CUSTOM + "/gateway/llm"}), ISSUER)
     with pytest.raises(LoginError) as refused:
-        _login.access_token(runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": ISSUER + "/llm"}), ISSUER)
+        _login.access_token(runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": ISSUER + "/gateway/llm"}), ISSUER)
     assert refused.value.code == "environment_refused"
     assert _login.logout(runtime(platform, vault, config_dir), ISSUER) == 0
     assert vault.values == {} and server.revoked

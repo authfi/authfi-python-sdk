@@ -279,7 +279,7 @@ def route_cloud(
     secret: dict[str, Any] | None = None,
     credential_id: str = "c1",
 ) -> list[httpx.Request]:
-    """Answer ``cloud.credentials`` on ``/mcp`` with ``answer`` and its handle's secret on the redeem route.
+    """Answer ``cloud.credentials`` on ``/gateway/mcp`` with ``answer`` and its handle's secret on the redeem route.
 
     Returns the ``cloud.credentials`` requests seen.
     """
@@ -289,7 +289,7 @@ def route_cloud(
         seen.append(request)
         return answer if isinstance(answer, httpx.Response) else json_response(answer)
 
-    platform.route("POST", "/mcp", door)
+    platform.route("POST", "/gateway/mcp", door)
     if secret is not None:
         platform.route("POST", f"/mcp/cloud/credentials/{credential_id}/secret", json_response({"data": secret}))
     return seen

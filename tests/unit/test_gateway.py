@@ -137,10 +137,10 @@ def test_a_model_written_approval_id_is_removed_and_logged(agent: AgentAuth, cap
 
 def test_model_base_urls(agent: AgentAuth, platform: AgentPlatform) -> None:
     gateway = agent.gateway()
-    assert gateway.mcp_url == platform.issuer + "/mcp"
-    assert gateway.llm_url == platform.issuer + "/llm"
-    assert gateway.model_base_url("anthropic") == platform.issuer + "/llm"
-    assert gateway.model_base_url("openai") == platform.issuer + "/llm/v1"
+    assert gateway.mcp_url == platform.issuer + "/gateway/mcp"
+    assert gateway.llm_url == platform.issuer + "/gateway/llm"
+    assert gateway.model_base_url("anthropic") == platform.issuer + "/gateway/llm"
+    assert gateway.model_base_url("openai") == platform.issuer + "/gateway/llm/v1"
     with pytest.raises(ConfigurationError):
         gateway.model_base_url("gemini")  # type: ignore[arg-type]
 
@@ -155,7 +155,7 @@ class GatewayServer:
         self.seen: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/mcp":
+        if request.url.path == "/gateway/mcp":
             self.seen.append(request)
             if self.status == 401:
                 return httpx.Response(401, headers={"WWW-Authenticate": 'Bearer error="invalid_token"'})
@@ -363,8 +363,8 @@ def test_cloud_credentials_are_a_tool_call_then_a_redeem_on_the_mcp_door(
         "duration_seconds": 900,
         "session_policy": {"Version": "2012-10-17"},
     }
-    assert [(r.method, r.url.path) for r in platform.requests if r.url.path.startswith("/mcp")] == [
-        ("POST", "/mcp"),
+    assert [(r.method, r.url.path) for r in platform.requests if r.url.path.startswith("/gateway/mcp")] == [
+        ("POST", "/gateway/mcp"),
         ("POST", "/mcp/cloud/credentials/c1/secret"),
     ]
     assert not [r for r in platform.requests if "/v1/cloud" in r.url.path]  # the old issuing door is never asked

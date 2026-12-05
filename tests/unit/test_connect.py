@@ -64,19 +64,19 @@ def test_the_client_id_and_secret_are_a_machine_client_for_the_gateway(platform:
     af = authfi.connect(client_env(platform), http_client=platform.client())
     assert isinstance(af, ClientCredentials)
     assert af.client_id == "app_batch"
-    assert af.resource == platform.issuer + "/mcp"
+    assert af.resource == platform.issuer + "/gateway/mcp"
     assert "s3cret" not in repr(af)
     af.project.close()
 
 
 def test_a_resource_in_the_environment_or_the_call_names_what_the_client_is_for(platform: Platform) -> None:
-    env = client_env(platform) | {"AUTHFI_CLIENT_RESOURCE": platform.issuer + "/mcp/other"}
+    env = client_env(platform) | {"AUTHFI_CLIENT_RESOURCE": platform.issuer + "/gateway/mcp/other"}
     named = authfi.connect(env, http_client=platform.client())
     assert isinstance(named, ClientCredentials)
-    assert named.resource == platform.issuer + "/mcp/other"
-    argued = authfi.connect(env, resource=platform.issuer + "/mcp", http_client=platform.client())
+    assert named.resource == platform.issuer + "/gateway/mcp/other"
+    argued = authfi.connect(env, resource=platform.issuer + "/gateway/mcp", http_client=platform.client())
     assert isinstance(argued, ClientCredentials)
-    assert argued.resource == platform.issuer + "/mcp"
+    assert argued.resource == platform.issuer + "/gateway/mcp"
 
 
 def test_an_agent_wins_when_both_are_named(platform: Platform, key_file: Path) -> None:
@@ -182,7 +182,7 @@ class Gateways:
         self.seen: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/mcp":
+        if request.url.path == "/gateway/mcp":
             self.seen.append(request)
             return json_response({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}})
         return self.platform(request)
@@ -198,7 +198,7 @@ def mint(platform: Platform) -> None:
 
 def test_a_machine_client_has_one_gateway_and_every_adapter_shares_it(platform: Platform, clock: FakeClock) -> None:
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as project:
-        m2m = project.client_credentials("app_batch", authfi.Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = project.client_credentials("app_batch", authfi.Secret("s"), resource=platform.issuer + "/gateway/mcp")
         gateway = m2m.gateway()
         assert isinstance(gateway, Gateway)
         assert m2m.gateway() is gateway
@@ -208,7 +208,7 @@ def test_a_machine_client_has_one_gateway_and_every_adapter_shares_it(platform: 
 
 async def test_the_asyncio_machine_client_has_one_asyncio_gateway(platform: Platform, clock: FakeClock) -> None:
     async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as project:
-        m2m = project.client_credentials("app_batch", authfi.Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = project.client_credentials("app_batch", authfi.Secret("s"), resource=platform.issuer + "/gateway/mcp")
         gateway = m2m.gateway()
         assert isinstance(gateway, AsyncGateway)
         assert async_gateway_for(m2m) is gateway
@@ -219,7 +219,7 @@ def test_a_machine_clients_calls_say_so_and_carry_the_run(platform: Platform, cl
     mint(platform)
     server = Gateways(platform)
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as project:
-        m2m = project.client_credentials("app_batch", authfi.Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = project.client_credentials("app_batch", authfi.Secret("s"), resource=platform.issuer + "/gateway/mcp")
         m2m.start_run("batch-7")
         gateway = m2m.gateway()
         client = gateway.http_client()
@@ -253,7 +253,7 @@ def test_a_caller_chosen_request_id_is_left_alone(platform: Platform, clock: Fak
     mint(platform)
     server = Gateways(platform)
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as project:
-        m2m = project.client_credentials("app_batch", authfi.Secret("s"), resource=platform.issuer + "/mcp")
+        m2m = project.client_credentials("app_batch", authfi.Secret("s"), resource=platform.issuer + "/gateway/mcp")
         gateway = m2m.gateway()
         client = gateway.http_client()
         client._transport = httpx.MockTransport(server)

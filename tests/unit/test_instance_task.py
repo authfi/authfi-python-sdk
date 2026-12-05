@@ -46,7 +46,7 @@ class TaskPlatform(InstancePlatform):
         if refusal is not None:
             return refusal
         root = self.agent_token(
-            self.issuer + "/mcp", sub="user:usr_person", cnf=actor["cnf"], act={"sub": actor["sub"]}, scope=""
+            self.issuer + "/gateway/mcp", sub="user:usr_person", cnf=actor["cnf"], act={"sub": actor["sub"]}, scope=""
         )
         details = [
             {
