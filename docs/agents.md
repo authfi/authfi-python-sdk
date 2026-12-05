@@ -65,7 +65,7 @@ orders = agent.for_resource("api_orders", send_to=["https://api.example.com"])
 Nothing to write. The first time the agent asks for its token, it proves it holds a key that lives
 only in this process (Ed25519, or P-256 where the runtime or the project has no Ed25519), and the
 platform binds the token to that key (`cnf.jkt`, `token_type` `DPoP`). From then on every call the
-agent makes to the gateway, `/gateway/mcp`, `/gateway/llm`, `/otlp/v1/traces` and the cloud credential redeem route, is
+agent makes to the gateway, `/gateway/mcp`, `/gateway/llm`, `/gateway/otlp/v1/traces` and the cloud credential redeem route, is
 `Authorization: DPoP <token>` with a new proof for that request. A stolen token is of no use without
 the key, and a replayed proof is refused.
 

@@ -184,7 +184,7 @@ def test_a_cold_agent_on_a_custom_domain_asks_the_machine_api_host(key: AgentKey
     assert outcome.kind == "issued"
     # The cloud tool and its redeem are on the MCP door, which is the issuer's own host, not the machine API host.
     assert hosts(platform, "POST", "/gateway/mcp") == ["login.acme.com"]
-    assert hosts(platform, "POST", "/mcp/cloud/credentials/c1/secret") == ["login.acme.com"]
+    assert hosts(platform, "POST", "/gateway/mcp/cloud/credentials/c1/secret") == ["login.acme.com"]
 
 
 def test_a_cold_agent_on_a_custom_domain_freezes_actions_at_the_machine_api_host(

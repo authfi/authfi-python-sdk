@@ -176,12 +176,13 @@ def test_only_the_llm_door_is_a_model_route() -> None:
 
     assert is_model_request("/gateway/llm/v1/messages") and is_model_request("/gateway/llm/v1/chat/completions")
     assert not is_model_request("/mcp/v1/messages")  # the old door is gone
+    assert not is_model_request("/llm/v1/messages")  # and so is the root spelling
 
 
 def test_a_lookalike_of_the_llm_door_is_not_the_llm_door(gw: AgentGateway, key: AgentKey) -> None:
     with AuthFI(gw.issuer) as af:
         gateway = Gateway(af, af.agent(AGENT, key))
-        assert gateway.source_for(gw.issuer + "/llmx/v1/messages") is gateway.source
+        assert gateway.source_for(gw.issuer + "/gateway/llmx/v1/messages") is gateway.source
         assert gateway.source_for("https://evil.example" + "/gateway/llm/v1/messages") is gateway.source
         with pytest.raises(ConfigurationError):
             gateway.source_for(gw.issuer + "/gateway/llm/v1/messages")  # no llm token: refused, not sent with /mcp's
@@ -194,7 +195,7 @@ def test_a_lookalike_of_the_llm_door_is_not_the_llm_door(gw: AgentGateway, key: 
         ("/gateway/llm/v1/messages", "llm"),
         ("/gateway/llm", "llm"),
         ("/gateway/mcp", "mcp"),
-        ("/mcp/cloud/credentials/c1/secret", "mcp"),
+        ("/gateway/mcp/cloud/credentials/c1/secret", "mcp"),
         ("/gateway/otlp/v1/traces", "mcp"),
     ],
 )
@@ -211,7 +212,7 @@ def test_plain_paths_pick_their_door_whatever_the_case_or_port_of_the_host(
 
 @pytest.mark.parametrize(
     "path",
-    ["/llm/../mcp", "/mcp/../llm/v1/x", "/%6Cllm/v1/x", "/llm%2F..%2Fmcp", "//llm/v1/x", "/llm/./v1/x", "/llm\..\mcp"],
+    ["/gateway/llm/../mcp", "/gateway/mcp/../llm/v1/x", "/gateway/%6Cllm/v1/x", "/gateway/llm%2F..%2Fmcp", "/gateway//llm/v1/x", "/gateway/llm/./v1/x", "/gateway/llm\..\mcp"],
 )
 def test_a_path_that_could_mean_either_door_is_refused_not_guessed(gw: AgentGateway, key: AgentKey, path: str) -> None:
     with AuthFI(gw.issuer) as af:

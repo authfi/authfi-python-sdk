@@ -873,24 +873,25 @@ GOOD_BASE_URLS = [
     LLM,
     LLM + "/",
     LLM + "/v1",
-    "HTTPS://ACME.authfi.io/llm",
-    "https://acme.authfi.io:443/llm",
+    "HTTPS://ACME.authfi.io/gateway/llm",
+    "https://acme.authfi.io:443/gateway/llm",
 ]
 BAD_BASE_URLS = [
-    "https://evil.example/llm",
-    "https://acme.authfi.io.evil.example/llm",
-    "https://evil.example/https://acme.authfi.io/llm",
-    "http://acme.authfi.io/llm",
-    "https://user:pw@acme.authfi.io/llm",
-    "https://acme.authfi.io@evil.example/llm",
-    "https://acme.authfi.io:8443/llm",
+    "https://evil.example/gateway/llm",
+    "https://acme.authfi.io.evil.example/gateway/llm",
+    "https://evil.example/https://acme.authfi.io/gateway/llm",
+    "http://acme.authfi.io/gateway/llm",
+    "https://user:pw@acme.authfi.io/gateway/llm",
+    "https://acme.authfi.io@evil.example/gateway/llm",
+    "https://acme.authfi.io:8443/gateway/llm",
     "https://acme.authfi.io",
-    "https://acme.authfi.io/mcp",
-    "https://acme.authfi.io/llmx",
-    "https://acme.authfi.io/llm/../x",
-    "https://acme.authfi.io/llm/%2e%2e/x",
-    "https://acme.authfi.io/llm?next=https://evil.example",
-    "https://acme.authfi.io//llm",
+    "https://acme.authfi.io/gateway/mcp",
+    "https://acme.authfi.io/gateway/llmx",
+    "https://acme.authfi.io/gateway/llm/../x",
+    "https://acme.authfi.io/gateway/llm/%2e%2e/x",
+    "https://acme.authfi.io/gateway/llm?next=https://evil.example",
+    "https://acme.authfi.io/gateway//llm",
+    "https://acme.authfi.io/llm",
     "not a url",
 ]
 
@@ -928,7 +929,7 @@ def test_the_token_command_prints_nothing_when_the_base_url_points_elsewhere(
     monkeypatch.setattr(_login, "open_vault", lambda: vault)
     monkeypatch.setattr(cli_module, "_http_client", lambda: platform.client())
     monkeypatch.setenv("AUTHFI_CONFIG_DIR", str(config_dir))
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://evil.example/llm")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://evil.example/gateway/llm")
     assert cli_module.main(["token", "--resource", "llm", "--issuer", ISSUER]) == 1
     out = capsys.readouterr()
     assert out.out == "" and "ANTHROPIC_BASE_URL" in out.err and "evil.example" in out.err
@@ -1574,7 +1575,7 @@ def test_logout_can_forget_what_login_allowed(
 def test_allow_env_takes_only_the_names_the_guard_can_allow(
     platform: Platform, server: FakeAS, vault: MemoryVault, config_dir: Path
 ) -> None:
-    for bad in ("HTTPS_PROXY=http://x", "ANTHROPIC_BASE_URL=https://evil.example/llm", "NODE_EXTRA_CA_CERTS=", "x"):
+    for bad in ("HTTPS_PROXY=http://x", "ANTHROPIC_BASE_URL=https://evil.example/gateway/llm", "NODE_EXTRA_CA_CERTS=", "x"):
         with pytest.raises(LoginError) as caught:
             _login.login(runtime(platform, vault, config_dir), ISSUER, allow_env=[bad])
         assert caught.value.code == "bad_allow"

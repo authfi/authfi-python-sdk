@@ -291,7 +291,7 @@ def route_cloud(
 
     platform.route("POST", "/gateway/mcp", door)
     if secret is not None:
-        platform.route("POST", f"/mcp/cloud/credentials/{credential_id}/secret", json_response({"data": secret}))
+        platform.route("POST", f"/gateway/mcp/cloud/credentials/{credential_id}/secret", json_response({"data": secret}))
     return seen
 
 

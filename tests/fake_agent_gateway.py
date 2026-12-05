@@ -36,7 +36,7 @@ CIBA = "urn:openid:params:grant-type:ciba"
 EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 CHAIN = "urn:authfi:params:oauth:token-type:mandate-chain"
 #: Where a cloud credential handle's secret is redeemed, on the MCP door.
-CLOUD_SECRET_PREFIX = "/mcp/cloud/credentials/"
+CLOUD_SECRET_PREFIX = "/gateway/mcp/cloud/credentials/"
 #: The gateway's own tool, as ``tools/list`` advertises it.
 CLOUD_TOOL: dict[str, Any] = {
     "name": "cloud__credentials",
@@ -97,7 +97,7 @@ class AgentGateway(FakeGateway):
         #: token -> what the platform issued it as.
         self.issued: dict[str, dict[str, Any]] = {}
         self.proofs: list[dict[str, Any]] = []  # every proof accepted: its claims, alg and path
-        #: Each authenticated call on /mcp: (path, the run the gateway derives from its token, the scheme it came with).
+        #: Each authenticated call on /gateway/mcp: (path, the run the gateway derives from its token, the scheme it came with).
         self.run_calls: list[tuple[str, str, str]] = []
         self.refused_proofs: list[str] = []  # the kernel reason of each proof refused
         self.nonce_challenges = 0
@@ -305,9 +305,9 @@ class AgentGateway(FakeGateway):
                 return None, unauth
         if info["claims"]["exp"] < time.time():
             return None, unauth
-        # A token is for one door: /mcp refuses one minted for /llm and /llm one minted for /mcp. A mandate root
+        # A token is for one door: /gateway/mcp refuses one minted for /gateway/llm and /gateway/llm one minted for /gateway/mcp. A mandate root
         # (a task) is the exemption: both doors accept it.
-        door = "/gateway/llm" if path == "/gateway/llm" or path.startswith("/llm/") else "/gateway/mcp"
+        door = "/gateway/llm" if path == "/gateway/llm" or path.startswith("/gateway/llm/") else "/gateway/mcp"
         if info["kind"] != "task" and info["claims"]["aud"] != self.issuer + door:
             self.wrong_door.append((door, info["claims"]["aud"]))
             return None, unauth
@@ -329,7 +329,7 @@ class AgentGateway(FakeGateway):
                 return 401, {}, b'{"error":"invalid_client"}'
             return 200, {}, json.dumps({"auth_req_id": "ciba-1", "expires_in": 300, "interval": 1}).encode()
         run: str | None = None
-        if path == "/gateway/mcp" or path.startswith("/mcp/") or path == "/gateway/llm" or path.startswith("/llm/"):
+        if path == "/gateway/mcp" or path.startswith("/gateway/mcp/") or path == "/gateway/llm" or path.startswith("/gateway/llm/"):
             info, refusal = self._credential("POST", path, headers)
             if refusal is not None:
                 return refusal

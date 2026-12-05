@@ -365,7 +365,7 @@ def test_cloud_credentials_are_a_tool_call_then_a_redeem_on_the_mcp_door(
     }
     assert [(r.method, r.url.path) for r in platform.requests if r.url.path.startswith("/gateway/mcp")] == [
         ("POST", "/gateway/mcp"),
-        ("POST", "/mcp/cloud/credentials/c1/secret"),
+        ("POST", "/gateway/mcp/cloud/credentials/c1/secret"),
     ]
     assert not [r for r in platform.requests if "/v1/cloud" in r.url.path]  # the old issuing door is never asked
 
@@ -409,7 +409,7 @@ def test_a_credential_whose_secret_is_refused_is_an_error_not_a_credential(
     agent: AgentAuth, platform: AgentPlatform
 ) -> None:
     route_cloud(platform, tool_answer(handle_result()))
-    platform.route("POST", "/mcp/cloud/credentials/c1/secret", json_response({"error": "ECLOUDCRED014"}, 409))
+    platform.route("POST", "/gateway/mcp/cloud/credentials/c1/secret", json_response({"error": "ECLOUDCRED014"}, 409))
     with pytest.raises(APIError):
         agent.gateway().cloud_credentials("prod", "deployer")
 
