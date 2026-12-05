@@ -12,6 +12,8 @@ machine clients and AI agents. See [docs/migration-0.2.md](docs/migration-0.2.md
 
 ### Added
 
+- `Gateway.realtime_url` and `Gateway.realtime_headers()` (and the async gateway's): the headers for the Realtime
+  door's WebSocket upgrade, a DPoP proof for the `GET` when the token is bound to the process's key, Bearer when it is not.
 - `Task.hand_over(to=<thumbprint>)` and `AgentAuth.take_over(...)` (and `AsyncAgentAuth.take_over`) give a whole task to
   another process with no key travelling: the receiver reports `run_key_thumbprint()`, the sender signs a 30-second,
   single-use key move with its run key and hands over the root and the move (`Handover`, `to_wire()` / `from_wire()`),

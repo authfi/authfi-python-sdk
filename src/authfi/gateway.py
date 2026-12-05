@@ -88,6 +88,11 @@ ModelApi = Literal["anthropic", "openai"]
 #: Where the LLM door's model routes begin, under its own resource (``<issuer>/gateway/llm``).
 MODEL_PATH_PREFIX = "/gateway/llm/v1/"
 
+#: The Realtime door's path under the issuer: a WebSocket, opened with one GET.
+REALTIME_PATH = "/gateway/llm/v1/realtime"
+#: What a token for the Realtime door is for: the LLM door, which refuses the MCP gateway's audience.
+REALTIME_RESOURCE = "/gateway/llm"
+
 #: The JSON-RPC error an MCP client gets when the gateway refuses the token (see ``mcp_client_factory``).
 TOKEN_REFUSED_RPC_CODE = -32001
 #: Its message, which a framework that hands every MCP failure to the model as text carries along.
@@ -407,6 +412,22 @@ class _GatewayBase:
         self._mcp_path = urlsplit(self.mcp_url).path
         self._calls = IdempotencyLedger()
 
+    @property
+    def realtime_url(self) -> str:
+        """The Realtime door (``wss://<issuer>/gateway/llm/v1/realtime``) to hand to a WebSocket client."""
+        issuer = self._project.issuer
+        scheme = "ws" if issuer.startswith("http://") else "wss"
+        return scheme + "://" + issuer.split("://", 1)[1] + REALTIME_PATH
+
+    def _realtime_source(self, source: object) -> Any:
+        """The credential's token for the LLM door; only an agent's own credential can mint one."""
+        for_resource = getattr(source, "for_resource", None)
+        if not callable(for_resource):
+            raise NotSupportedError(
+                "realtime", "The Realtime door needs the agent's own credential: a token held for a person is for /mcp."
+            )
+        return for_resource(self._project.issuer + REALTIME_RESOURCE)
+
     def model_base_url(self, api: ModelApi) -> str:
         """A provider SDK's base URL: ``<issuer>/gateway/llm`` for Anthropic, ``<issuer>/gateway/llm/v1`` for OpenAI."""
         if api == "anthropic":
@@ -671,6 +692,18 @@ class Gateway(_GatewayBase):
             event_hooks={"request": [on_request], "response": [on_response]},
         )
 
+    def realtime_headers(self) -> dict[str, str]:
+        """The headers for the WebSocket upgrade to :attr:`realtime_url`, to pass to your WebSocket client.
+
+        A token bound to this process's key (DPoP) is ``Authorization: DPoP <token>`` with a new ``DPoP`` proof
+        for ``GET`` on the door; an unbound token stays ``Authorization: Bearer``. The token is for the LLM door
+        (``<issuer>/gateway/llm``), not the MCP gateway. A proof is good once: call
+        this for every connect, never reuse the result.
+        """
+        return cast(
+            dict[str, str], self._realtime_source(self.source).headers("GET", self._project.issuer + REALTIME_PATH)
+        )
+
     def await_approval(self, approval_id: str, *, timeout: float = 300.0, poll_interval: float = 3.0) -> str:
         """Wait for a person to decide a held call's approval; the call is then sent again and the gateway decides.
 
@@ -773,6 +806,13 @@ class AsyncGateway(_GatewayBase):
         #: See :attr:`Gateway.cloud`.
         self.cloud = AsyncCloudAccess(self)
         project._track(self)  # pyright: ignore[reportPrivateUsage]
+
+    async def realtime_headers(self) -> dict[str, str]:
+        """See :meth:`Gateway.realtime_headers`."""
+        return cast(
+            dict[str, str],
+            await self._realtime_source(self.source).headers("GET", self._project.issuer + REALTIME_PATH),
+        )
 
     async def await_approval(self, approval_id: str, *, timeout: float = 300.0, poll_interval: float = 3.0) -> str:
         """Wait for a person to decide a held call's approval; the call is then sent again and the gateway decides.
