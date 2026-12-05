@@ -138,7 +138,7 @@ def test_a_project_that_would_refuse_the_agent_says_so_up_front(
 
 def test_the_agent_token_goes_only_to_authfi_unless_told_otherwise(agent: AgentAuth, af: AuthFI, key: AgentKey) -> None:
     assert agent.send_to == (af.issuer,)
-    assert agent.headers("POST", af.issuer + "/mcp")["Authorization"].startswith("Bearer ")
+    assert agent.headers("POST", af.issuer + "/gateway/mcp")["Authorization"].startswith("Bearer ")
     with pytest.raises(ConfigurationError):
         agent.headers("POST", API + "/x")
     api = agent.for_resource("api_orders", send_to=[API])
@@ -467,7 +467,9 @@ async def test_the_async_agent(platform: AgentPlatform, key: AgentKey, clock: Fa
         assert delegated.subject == Principal("user", "usr_person")
         assert clock.sleeps == [5, 5]
         exchanged = await agent.exchange(person_token(platform))
-        assert (await exchanged.headers("POST", platform.issuer + "/mcp"))["Authorization"].startswith("Bearer ")
+        assert (await exchanged.headers("POST", platform.issuer + "/gateway/mcp"))["Authorization"].startswith(
+            "Bearer "
+        )
         txn = await agent.transaction_token("refund")
         assert (await agent.authorize_action(txn)).decision == "allow"
         assert (await agent.request_approval("refund")).approval_id == "apr-1"

@@ -80,6 +80,8 @@ PLAIN_ON_BOTH = {
     "gateway",
     "governance_of",
     "http_client",
+    "source_for",
+    "with_llm_source",
     "httpx_auth",
     "langchain",
     "langgraph",

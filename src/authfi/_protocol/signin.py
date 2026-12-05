@@ -184,7 +184,7 @@ def authorize_url(
 ) -> str:
     """The URL that starts the sign-in: code flow with PKCE S256, ``state`` and ``nonce``.
 
-    ``resource`` (RFC 8707) asks for a token addressed to one API, such as the project's ``/llm`` door.
+    ``resource`` (RFC 8707) asks for a token addressed to one API, such as the project's ``/gateway/llm`` door.
     """
     if isinstance(cast(object, scope), str):
         raise ConfigurationError("scope is a sequence of names, such as ('openid', 'profile'), not one string")

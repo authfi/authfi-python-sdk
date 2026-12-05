@@ -5,11 +5,11 @@ It speaks the wire the platform speaks today:
 
 - discovery, the agent configuration, and a token endpoint that mints ``tok-minted-<n>`` for a
   client assertion (the signature is the platform's business, tested elsewhere);
-- ``/mcp``: MCP over streamable HTTP with JSON answers, tool names ``<server>__<tool>``, a refusal
+- ``/gateway/mcp``: MCP over streamable HTTP with JSON answers, tool names ``<server>__<tool>``, a refusal
   as an ``isError`` result with ``_meta["io.authfi/refusal"]``, a hold as the gateway's exact
   "Waiting for approval ..." text;
-- ``/mcp/v1/messages``, ``/mcp/v1/chat/completions`` and ``/mcp/v1/responses``: the Anthropic Messages, OpenAI
-  Chat Completions and OpenAI Responses APIs, playing back ``model_script``;
+- ``/gateway/llm/v1/messages``, ``/gateway/llm/v1/chat/completions`` and ``/gateway/llm/v1/responses``: the Anthropic
+  Messages, OpenAI Chat Completions and OpenAI Responses APIs, playing back ``model_script``;
 - the approval address, which answers 403 unless ``approvals_readable``.
 
 A bearer starting with ``tok-`` is accepted; anything else gets 401. Every request is kept.
@@ -108,7 +108,7 @@ class FakeGateway:
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.issuer = f"http://127.0.0.1:{self._server.server_address[1]}"
-        self.mcp_url = self.issuer + "/mcp"
+        self.mcp_url = self.issuer + "/gateway/mcp"
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
     def __enter__(self) -> FakeGateway:
@@ -131,17 +131,17 @@ class FakeGateway:
         out: list[tuple[dict[str, str], dict[str, Any]]] = []
         for r in self.requests:
             body = cast(dict[str, Any], r["json"]) if isinstance(r["json"], dict) else {}
-            if r["path"] == "/mcp" and body.get("method") == "tools/call":
+            if r["path"] == "/gateway/mcp" and body.get("method") == "tools/call":
                 out.append((r["headers"], cast(dict[str, Any], body.get("params") or {})))
         return out
 
     def exported_spans(self) -> list[dict[str, Any]]:
-        """Every span the agent exported to ``/otlp/v1/traces``: its name, ids, attributes and the export's headers."""
+        """Every span the agent exported to ``/gateway/otlp/v1/traces``: its name, ids, attributes, headers."""
         from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
         out: list[dict[str, Any]] = []
         for r in self.requests:
-            if r["path"] != "/otlp/v1/traces":
+            if r["path"] != "/gateway/otlp/v1/traces":
                 continue
             request = ExportTraceServiceRequest()
             request.ParseFromString(r["body"])
@@ -250,13 +250,13 @@ class FakeGateway:
                 self.approvals[approval_id] = {"status": "pending", "asked": asked}
             record = {"approval_id": approval_id, "status": "pending", "requesting_action": asked["requesting_action"]}
             return 201, {}, json.dumps({"data": record}).encode()
-        if not self._authorized(headers) or (self.tools_revoked and path == "/mcp"):
+        if not self._authorized(headers) or (self.tools_revoked and path == "/gateway/mcp"):
             return (
                 401,
                 {"WWW-Authenticate": 'Bearer error="invalid_token", error_description="revoked"'},
                 (b'{"error":"invalid_token"}'),
             )
-        if path == "/otlp/v1/traces":
+        if path == "/gateway/otlp/v1/traces":
             return 200, {"Content-Type": "application/x-protobuf"}, b""
         if path.endswith("/v1/messages"):
             return self._model(json.loads(body))

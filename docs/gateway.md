@@ -1,8 +1,12 @@
 # The AuthFI gateways
 
-`<issuer>/mcp` is the MCP gateway, which governs an agent's tool calls, and the AI gateway, which
-governs its model calls. A `Gateway` connects any credential (an agent's own token, or a token it
-holds for a person) to them.
+`<issuer>/gateway/mcp` is the MCP gateway, which governs an agent's tool calls and issues its cloud credentials, and
+`<issuer>/gateway/llm` is the LLM door, which governs its model calls (`<issuer>/gateway/llm` for the Anthropic SDKs,
+`<issuer>/gateway/llm/v1` for OpenAI-compatible clients). A token is for one door: one minted for `/gateway/mcp` is refused on
+`/gateway/llm/v1` and the reverse. An agent, a machine client and a task hold a token for each door and the gateway sends each
+request the token of its door, never the other. A token an agent holds for a person has one token: give model calls a
+token for `gateway.llm_url` with `gateway.with_llm_source(token)`, or the call is refused before it is sent.
+A `Gateway` connects any credential to them.
 
 ```python
 gateway = agent.gateway()                   # or Gateway(af, delegated_token)

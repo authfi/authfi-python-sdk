@@ -31,7 +31,7 @@ pip install "authfi[langgraph]"     # or langchain-anthropic, openai-agents, cla
 import authfi
 
 af = authfi.connect_async()           # keyless: the agent proves where it runs; nothing to paste
-graph = af.langgraph()                # models through /llm, tools through /mcp, approvals that pause and resume
+graph = af.langgraph()                # models through /gateway/llm, tools through /gateway/mcp, approvals that pause and resume
 ```
 
 Start with the [quickstart](https://github.com/authfi/authfi-python-sdk/blob/main/docs/quickstart.md): the one-time console setup, a model call, a tool call, an approval
@@ -167,7 +167,7 @@ never pickles.
 ## Claude Code as yourself
 
 `pip install "authfi[login]"`, then `authfi login --issuer https://acme.authfi.io` signs you in once, and Claude Code
-takes its credential for the project's `/llm` door from an `apiKeyHelper` that starts the helper isolated, `"<absolute python> -I -m authfi token --resource llm"` (`authfi login` prints the line). The refresh
+takes its credential for the project's `/gateway/llm` door from an `apiKeyHelper` that starts the helper isolated, `"<absolute python> -I -m authfi token --resource llm"` (`authfi login` prints the line). The refresh
 token stays in your operating system's credential store. See [docs/claude-code.md](https://github.com/authfi/authfi-python-sdk/blob/main/docs/claude-code.md).
 
 ## Errors
@@ -200,7 +200,7 @@ to be pickled or serialised, and gives its value only through `reveal()`.
 - [Signing people in to a web app](https://github.com/authfi/authfi-python-sdk/blob/main/docs/signin.md)
 - [Protecting an API: the verifier, FastAPI, Flask](https://github.com/authfi/authfi-python-sdk/blob/main/docs/verify.md)
 - [Machine clients](https://github.com/authfi/authfi-python-sdk/blob/main/docs/machine.md)
-- [Claude Code as yourself: `authfi login` and the `/llm` door](https://github.com/authfi/authfi-python-sdk/blob/main/docs/claude-code.md)
+- [Claude Code as yourself: `authfi login` and the `/gateway/llm` door](https://github.com/authfi/authfi-python-sdk/blob/main/docs/claude-code.md)
 - [AI agents: keys, tokens, acting for a person, the action gate, approvals](https://github.com/authfi/authfi-python-sdk/blob/main/docs/agents.md)
 - [The AuthFI gateways: tools, models, cloud credentials](https://github.com/authfi/authfi-python-sdk/blob/main/docs/gateway.md)
 - [Agent frameworks: LangChain, LangGraph, OpenAI Agents SDK, Claude Agent SDK, Google ADK](https://github.com/authfi/authfi-python-sdk/blob/main/docs/frameworks.md)

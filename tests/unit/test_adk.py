@@ -364,7 +364,7 @@ async def test_with_google_credentials_present_the_gateway_still_gets_the_agents
 
     assert len(tools) == 3
     assert through_google == []  # nothing went through Google's client
-    listed = [r for r in fake.requests if r["path"].endswith("/mcp")]
+    listed = [r for r in fake.requests if r["path"].endswith("/gateway/mcp")]
     assert listed
     assert all(r["headers"]["authorization"].startswith("Bearer tok-minted-") for r in listed)
 

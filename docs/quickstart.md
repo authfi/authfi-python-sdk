@@ -8,8 +8,8 @@ Your project's address is its issuer, for example `https://acme.authfi.io`. Ever
 
 | What | Address |
 |---|---|
-| Models (the AI gateway) | `https://acme.authfi.io/llm` |
-| Tools (the MCP gateway) | `https://acme.authfi.io/mcp` |
+| Models (the AI gateway) | `https://acme.authfi.io/gateway/llm` |
+| Tools (the MCP gateway) | `https://acme.authfi.io/gateway/mcp` |
 | Sign-in and tokens | `https://acme.authfi.io/oauth/token` |
 
 ## 1. Install (1 minute)
@@ -63,7 +63,7 @@ print(af.run_id)                   # run-..., the id you will find in the consol
 There is no secret to paste. The instance makes its own key in memory, the platform checks the attestation, and
 the token is bound to that key: every call proves it holds it.
 
-## 4. One model call through `/llm`, one tool call through `/mcp` (2 minutes)
+## 4. One model call through `/gateway/llm`, one tool call through `/gateway/mcp` (2 minutes)
 
 ```python
 import asyncio
@@ -77,8 +77,8 @@ from authfi.langgraph import ask
 async def main() -> None:
     af = authfi.connect_async()
     langgraph = af.langgraph()
-    tools = await langgraph.tools()                                  # the gateway's tools, from <issuer>/mcp
-    model = langgraph.chat_model("claude-haiku-5-5", max_tokens=1024)   # calls go to <issuer>/llm
+    tools = await langgraph.tools()                                  # the gateway's tools, from <issuer>/gateway/mcp
+    model = langgraph.chat_model("claude-haiku-5-5", max_tokens=1024)   # calls go to <issuer>/gateway/llm
     graph = langgraph.agent_graph(model, tools, checkpointer=InMemorySaver())
 
     config = {"configurable": {"thread_id": "quickstart"}}

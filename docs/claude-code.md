@@ -1,6 +1,6 @@
-# Claude Code as yourself, through the project's `/llm` door
+# Claude Code as yourself, through the project's `/gateway/llm` door
 
-Claude Code can call models through your project's AI gateway (`<project origin>/llm`) as you: your own AuthFI
+Claude Code can call models through your project's AI gateway (`<project origin>/gateway/llm`) as you: your own AuthFI
 sign-in, not a shared key and not a personal Anthropic account. You sign in once in a browser; after that Claude Code
 asks `authfi token --resource llm` for a fresh access token whenever it needs one.
 
@@ -12,8 +12,8 @@ authfi login --issuer https://acme.authfi.io
 `authfi login` reads the project's discovery document, registers a public client once for this machine (RFC 7591), and
 signs you in with the authorization code flow and PKCE (S256). The redirect is `http://127.0.0.1:<a free port>/`
 (RFC 8252): a listener that answers one callback, checks `state` and the issuer, and closes. It asks for
-`resource=<project origin>/llm` and the scopes `openid llm:invoke offline_access`, so the token is addressed to the
-`/llm` door and to nothing else. The address is printed too, for a shell with no browser; `--no-browser` skips opening
+`resource=<project origin>/gateway/llm` and the scopes `openid llm:invoke offline_access`, so the token is addressed to the
+`/gateway/llm` door and to nothing else. The address is printed too, for a shell with no browser; `--no-browser` skips opening
 one.
 
 ## Where the credentials live
@@ -31,7 +31,7 @@ A value longer than 900 characters is kept in pieces, so a long refresh token fi
 client id and no secret. Each config directory is its own sign-in with its own lock, so two of them never share a
 refresh token.
 
-The project origin you type is only where discovery is read. The issuer, and so the `/llm` resource the token is
+The project origin you type is only where discovery is read. The issuer, and so the `/gateway/llm` resource the token is
 asked for, is the one the discovery document names, which for a project with a custom domain is the custom domain.
 
 ## Claude Code settings
@@ -42,7 +42,7 @@ In `~/.claude/settings.json`:
 {
   "apiKeyHelper": "/usr/bin/python3 -I -m authfi token --resource llm",
   "env": {
-    "ANTHROPIC_BASE_URL": "https://acme.authfi.io/llm",
+    "ANTHROPIC_BASE_URL": "https://acme.authfi.io/gateway/llm",
     "CLAUDE_CODE_API_KEY_HELPER_TTL_MS": "300000",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
   }
@@ -71,7 +71,7 @@ variable's name in the message and exit code 1, when any of these is present:
 
 | class | variables | refused when |
 |---|---|---|
-| tool base URL | `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `OPENAI_API_BASE` | not `https://` on this project's canonical origin with the path `/llm` or below (another host, `http`, a port, user info, a query, `..`, `//`, `/llmx`, and the slug host of a project whose issuer is a custom domain) |
+| tool base URL | `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `OPENAI_API_BASE` | not `https://` on this project's canonical origin with the path `/gateway/llm` or below (another host, `http`, a port, user info, a query, `..`, `//`, `/llmx`, and the slug host of a project whose issuer is a custom domain) |
 | another provider's endpoint | `ANTHROPIC_BEDROCK_BASE_URL`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL`, `ANTHROPIC_VERTEX_BASE_URL`, `ANTHROPIC_AWS_BASE_URL`, `ANTHROPIC_FOUNDRY_BASE_URL`, `ANTHROPIC_FOUNDRY_RESOURCE`, `ANTHROPIC_GOOGLE_CLOUD_BASE_URL` | set to anything |
 | provider switch | `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_MANTLE`, `_FOUNDRY`, `_ANTHROPIC_AWS`, and `CLAUDE_CODE_SKIP_BEDROCK_AUTH`, `_VERTEX_AUTH`, `_MANTLE_AUTH`, `_FOUNDRY_AUTH` | anything but empty, `0`, `false`, `no`, `off` |
 | proxy | `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and their lowercase forms | the proxy host is not one you allowed |

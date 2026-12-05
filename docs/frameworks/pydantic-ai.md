@@ -22,6 +22,6 @@ async with pai.toolset() as tools:
         result = await agent.run(message_history=result.all_messages(), deferred_tool_results=decisions)
 ```
 
-- **Model:** Pydantic AI's `AnthropicModel` on `<issuer>/llm`, no provider key. **Tools:** `MCPToolset` on `<issuer>/mcp`.
+- **Model:** Pydantic AI's `AnthropicModel` on `<issuer>/gateway/llm`, no provider key. **Tools:** `MCPToolset` on `<issuer>/gateway/mcp`.
 - **Approval** is Pydantic AI's deferred tool call, approved only once AuthFI has decided.
 - **Steps:** `pai.export_steps()`, with content off.

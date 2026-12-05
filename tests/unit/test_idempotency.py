@@ -55,7 +55,7 @@ def sent(gw: AgentGateway) -> list[tuple[int, str | None]]:
     return [
         (message(r)["id"], cast("str | None", r["headers"].get("idempotency-key")))
         for r in gw.requests
-        if r["path"] == "/mcp" and message(r).get("method") == "tools/call"
+        if r["path"] == "/gateway/mcp" and message(r).get("method") == "tools/call"
     ]
 
 

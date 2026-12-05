@@ -70,7 +70,7 @@ _FORMAT_ROUTES = {"anthropic": ROUTES, "openai": OPENAI_ROUTES}
 #: program has a fallback (Claude Code estimates token counts itself, and lists its own models).
 _NOT_OFFERED = frozenset({("POST", "/v1/messages/count_tokens"), ("GET", "/v1/models"), ("HEAD", "/api/hello")})
 #: The route of Claude Code's trace export, served only after :meth:`ModelProxy.relay_traces`.
-TRACE_ROUTE = ("POST", "/otlp/v1/traces")
+TRACE_ROUTE = ("POST", "/gateway/otlp/v1/traces")
 #: The most of a trace export's body that is read (a model request carries a conversation; an export carries spans).
 _MAX_TRACE_BODY = 4 * 1024 * 1024
 #: The headers of a trace export that are sent on. The body is sent decoded, so its Content-Encoding is not one.
@@ -327,7 +327,7 @@ class ModelProxy:
                 10 if offered else 20, "the model proxy does not forward %s %r", method, route[:64]
             )
             raise _BadRequest(404, "not offered through the AuthFI gateway" if offered else "not found")
-        return self._gateway.mcp_url + route + ("?" + query if query else "")
+        return self._gateway.llm_url + route + ("?" + query if query else "")
 
     async def _forward(
         self, writer: asyncio.StreamWriter, method: str, url: str, headers: list[tuple[str, str]], body: bytes

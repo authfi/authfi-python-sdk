@@ -121,7 +121,7 @@ class _Project:
     def names_authfi(self, value: str | None) -> bool:
         """``True`` when ``value`` (an audience or a resource) is AuthFI itself.
 
-        That is no value at all, a URL under the issuer or the API origin (``<issuer>/mcp``), or one
+        That is no value at all, a URL under the issuer or the API origin (``<issuer>/gateway/mcp``), or one
         of AuthFI's own applications.
         """
         if value is None:
@@ -394,7 +394,7 @@ class AuthFI(LegacyAuthFIMixin, _Project):
     ) -> TokenVerifier:
         """A verifier for access tokens issued to ``audience`` (your API's client id, or your front ends').
 
-        ``audience`` is required and is never AuthFI's own (the issuer, ``<issuer>/mcp``, the
+        ``audience`` is required and is never AuthFI's own (the issuer, ``<issuer>/gateway/mcp``, the
         console). Set ``expected_tenant_id`` to pin the tenant tokens must name.
         """
         return TokenVerifier(self, audience, expected_tenant_id=expected_tenant_id, leeway=leeway)
@@ -456,7 +456,7 @@ class AuthFI(LegacyAuthFIMixin, _Project):
     ) -> AgentAuth:
         """An AI agent of this project, authenticating with ``key`` (an :class:`~authfi.AgentKey`).
 
-        ``resource`` is what its own token is for, and must be AuthFI's own: ``<issuer>/mcp`` (the
+        ``resource`` is what its own token is for, and must be AuthFI's own: ``<issuer>/gateway/mcp`` (the
         AuthFI gateway) when absent. For a customer's API, use ``agent.for_resource(resource,
         send_to=[...])``: the agent sends its own token to AuthFI's endpoints, so it never holds a
         token for another API by default.
@@ -485,11 +485,11 @@ class AuthFI(LegacyAuthFIMixin, _Project):
         """The machine client the environment names, for AuthFI's own gateways.
 
         ``AUTHFI_CLIENT_ID`` and ``AUTHFI_CLIENT_SECRET``; ``AUTHFI_CLIENT_RESOURCE`` (or ``resource``)
-        names what its token is for, ``<issuer>/mcp`` (the AuthFI gateway) when absent. For a customer's
+        names what its token is for, ``<issuer>/gateway/mcp`` (the AuthFI gateway) when absent. For a customer's
         API, call :meth:`client_credentials` with ``resource`` and ``send_to``.
         """
         client_id, secret, chosen = _client_settings(env, resource)
-        return self.client_credentials(client_id, secret, resource=chosen or self.issuer + "/mcp")
+        return self.client_credentials(client_id, secret, resource=chosen or self.issuer + "/gateway/mcp")
 
     def check(
         self,
@@ -698,7 +698,7 @@ class AsyncAuthFI(_Project):
     ) -> AsyncClientCredentials:
         """See :meth:`AuthFI.client_credentials_from_env`."""
         client_id, secret, chosen = _client_settings(env, resource)
-        return self.client_credentials(client_id, secret, resource=chosen or self.issuer + "/mcp")
+        return self.client_credentials(client_id, secret, resource=chosen or self.issuer + "/gateway/mcp")
 
     async def check(
         self,

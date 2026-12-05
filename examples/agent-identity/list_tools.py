@@ -23,7 +23,7 @@ def main() -> None:
         # The token is attached to each request, and only to AuthFI's own origin.
         with httpx.Client(auth=agent.httpx_auth(), timeout=30) as client:
             answer = client.post(
-                af.issuer + "/mcp",
+                af.issuer + "/gateway/mcp",
                 json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
                 headers={"Accept": "application/json, text/event-stream"},
             )

@@ -45,7 +45,7 @@ from authfi import AuthFI
 af = AuthFI.from_env()                    # AUTHFI_ISSUER
 agent = af.agent("agt_...", key)          # or af.agent_from_env()
 
-agent.token()                             # its own token, for the AuthFI gateway (<issuer>/mcp)
+agent.token()                             # its own token, for the AuthFI gateway (<issuer>/gateway/mcp)
 agent.capabilities()                      # the capability names it was granted
 httpx.Client(auth=agent.httpx_auth())     # the current token on every request to AuthFI
 ```
@@ -65,7 +65,7 @@ orders = agent.for_resource("api_orders", send_to=["https://api.example.com"])
 Nothing to write. The first time the agent asks for its token, it proves it holds a key that lives
 only in this process (Ed25519, or P-256 where the runtime or the project has no Ed25519), and the
 platform binds the token to that key (`cnf.jkt`, `token_type` `DPoP`). From then on every call the
-agent makes to the gateway, `/mcp`, `/otlp/v1/traces` and the cloud credential door, is
+agent makes to the gateway, `/gateway/mcp`, `/gateway/llm`, `/gateway/otlp/v1/traces` and the cloud credential redeem route, is
 `Authorization: DPoP <token>` with a new proof for that request. A stolen token is of no use without
 the key, and a replayed proof is refused.
 
@@ -249,7 +249,9 @@ if outcome.kind == "approval_required":
 credential = outcome.credential        # access_key_id, secret_access_key (a Secret), expires_at
 ```
 
-The credentials are short-lived. `task.cloud.credentials(...)` holds the request to a task. A role the agent is not granted raises `APIError` (`ECLOUDCRED003`). An agent that speaks MCP also
+The credentials are short-lived. The SDK issues the handle with a `tools/call` of `cloud.credentials` on
+`<issuer>/gateway/mcp` (sent once, never retried) and redeems its secret once at
+`POST <issuer>/gateway/mcp/cloud/credentials/{credential_id}/secret`. `task.cloud.credentials(...)` holds the request to a task. A role the agent is not granted raises `APIError` (`ECLOUDCRED003`). An agent that speaks MCP also
 sees this as the gateway's `cloud__credentials` tool, and a held request surfaces as any held tool call
 does. A tool result goes to the model: when it should not read the secret, take it from `agent.cloud` in
 your own code.
@@ -342,4 +344,4 @@ authfi run -- codex -c 'openai_base_url="{base_url}"'
 provider documentation describes for an OpenAI-compatible endpoint, and replaces `{env:NAME}` in that file by the
 environment's value. Set the block's base URL to `{env:OPENAI_BASE_URL}` and its key variable to `OPENAI_API_KEY`, then
 run `authfi run -- opencode`. The block is written once and serves every launch. The model names are the ones
-`GET <issuer>/llm/v1/models` lists, in the form `<provider>/<model>`.
+`GET <issuer>/gateway/llm/v1/models` lists, in the form `<provider>/<model>`.

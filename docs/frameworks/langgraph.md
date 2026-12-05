@@ -21,7 +21,7 @@ while "__interrupt__" in state:                       # a call a person must app
     state = await graph.ainvoke(Command(resume=True), config)   # once they decided in AuthFI
 ```
 
-- **Model** through `<issuer>/llm`; **tools** from `<issuer>/mcp`, under the gateway's names. A refused call goes back
+- **Model** through `<issuer>/gateway/llm`; **tools** from `<issuer>/gateway/mcp`, under the gateway's names. A refused call goes back
   to the model as the tool's error.
 - **Approval** is LangGraph's own `interrupt()`. The model never reads the approval id.
 - **Steps:** `lg.export_steps()`. Name each graph (`agent_graph(..., name="support")`) so a sub-agent's calls read

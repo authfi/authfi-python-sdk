@@ -17,9 +17,9 @@ from authfi import AgentKey, AuthFI, untrusted_input
 from authfi._protocol.input_source import is_model_request, request_is_untrusted
 from tests.fake_gateway import FakeGateway
 
-MESSAGES = "/mcp/v1/messages"
-CHAT = "/llm/v1/chat/completions"
-RESPONSES = "/llm/v1/responses"
+MESSAGES = "/gateway/llm/v1/messages"
+CHAT = "/gateway/llm/v1/chat/completions"
+RESPONSES = "/gateway/llm/v1/responses"
 AGENT = "agt_src1"
 
 
@@ -109,7 +109,9 @@ def test_an_app_can_mark_a_block_of_work_and_the_mark_goes_with_it_only() -> Non
 def test_only_the_gateways_model_routes_are_read() -> None:
     assert is_model_request(MESSAGES) and is_model_request(CHAT) and is_model_request(RESPONSES)
     assert (
-        not is_model_request("/mcp") and not is_model_request("/llm/v1/models") and not is_model_request("/v1/messages")
+        not is_model_request("/gateway/mcp")
+        and not is_model_request("/gateway/llm/v1/models")
+        and not is_model_request("/v1/messages")
     )
 
 
@@ -173,3 +175,36 @@ def test_the_scope_marks_the_requests_made_inside_it(fake: FakeGateway, gateway:
         send(gateway, body(max_tokens=1, messages=[user("Hello")]))
     send(gateway, body(max_tokens=1, messages=[user("Hello")]))
     assert fake.input_sources() == ["untrusted", None]
+
+
+@pytest.mark.parametrize(
+    ("path", "doc"),
+    [
+        (MESSAGES, {"messages": "not a list"}),
+        (MESSAGES, {"messages": [5]}),
+        (MESSAGES, {"messages": [{"role": "user", "content": 5}]}),
+        (CHAT, {"messages": "not a list"}),
+        (CHAT, {"messages": [5]}),
+        (RESPONSES, {"input": [5]}),
+        (RESPONSES, {"input": [{"role": "user", "content": [{"type": "input_image", "image_url": "x"}]}]}),
+        (RESPONSES, {"input": [{"role": "tool", "content": "x"}]}),
+    ],
+)
+def test_a_body_whose_shape_this_code_does_not_know_is_untrusted(path: str, doc: dict[str, Any]) -> None:
+    assert request_is_untrusted(path, json.dumps(doc).encode()) is True
+
+
+def test_system_and_assistant_items_alone_send_nothing() -> None:
+    doc = {"input": [{"role": "system", "content": "x"}, {"role": "assistant", "content": "y"}]}
+    assert request_is_untrusted(RESPONSES, json.dumps(doc).encode()) is False
+
+
+def test_contents_that_are_not_a_list_or_hold_a_foreign_part_are_untrusted() -> None:
+    from types import SimpleNamespace
+
+    from authfi._protocol.input_source import contents_are_untrusted
+
+    assert contents_are_untrusted(5) is True
+    assert contents_are_untrusted([SimpleNamespace(role="tool", parts=[])]) is True
+    assert contents_are_untrusted([SimpleNamespace(role="model", parts=[])]) is False
+    assert contents_are_untrusted([SimpleNamespace(role="user", parts=None)]) is True

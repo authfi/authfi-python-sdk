@@ -486,7 +486,7 @@ async def test_export_steps_points_claude_codes_trace_at_authfi_with_a_refreshin
     options = await claude.options(model="claude-haiku-5-5", export_steps=True)
     env = dict(options.env)
     # through the loopback proxy, which names each span's agent and sends the export on to AuthFI
-    assert env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] == env["ANTHROPIC_BASE_URL"] + "/otlp/v1/traces"
+    assert env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] == env["ANTHROPIC_BASE_URL"] + "/gateway/otlp/v1/traces"
     assert env["OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"] == "http/protobuf"
     assert env["OTEL_TRACES_EXPORTER"] == "otlp"
     assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1"
@@ -591,7 +591,7 @@ def _agent_names(fake: FakeGateway) -> list[str | None]:
 
 
 def _received(fake: FakeGateway) -> list[dict[str, Any]]:
-    return [r for r in fake.requests if r["path"] == "/otlp/v1/traces"]
+    return [r for r in fake.requests if r["path"] == "/gateway/otlp/v1/traces"]
 
 
 async def test_each_exported_span_names_its_agent_a_sub_agent_by_its_type_and_the_main_loop_by_its_name(
@@ -930,7 +930,7 @@ async def test_without_export_steps_the_proxy_does_not_serve_the_trace_route(
     options = await claude.options(model="claude-haiku-5-5")
     base = dict(options.env)["ANTHROPIC_BASE_URL"]
 
-    answer = await _send_export(base + "/otlp/v1/traces", _export(MAIN))
+    answer = await _send_export(base + "/gateway/otlp/v1/traces", _export(MAIN))
 
     assert answer.status_code == 404
     assert not _received(fake)
@@ -943,14 +943,14 @@ async def test_only_the_trace_export_is_served_beside_the_model_call(
     base = dict(options.env)["ANTHROPIC_BASE_URL"]
 
     refused = [
-        await _send_export(base + "/otlp/v1/metrics", _export(MAIN)),
-        await _send_export(base + "/otlp/v1/traces?x=1", _export(MAIN)),
-        await _send_export(base + "/otlp/v1/traces/", _export(MAIN)),
+        await _send_export(base + "/gateway/otlp/v1/metrics", _export(MAIN)),
+        await _send_export(base + "/gateway/otlp/v1/traces?x=1", _export(MAIN)),
+        await _send_export(base + "/gateway/otlp/v1/traces/", _export(MAIN)),
         await _send_export(base.rsplit("/", 1)[0] + "/wrong/otlp/v1/traces", _export(MAIN)),
     ]
 
     assert [r.status_code for r in refused] == [404] * 4
-    assert not [r for r in fake.requests if r["path"].startswith("/otlp")]
+    assert not [r for r in fake.requests if r["path"].startswith("/gateway/otlp")]
 
 
 async def test_a_hook_input_that_is_not_an_agent_and_its_type_teaches_nothing(claude: ClaudeAgentIntegration) -> None:
@@ -977,7 +977,7 @@ async def test_without_the_protocol_types_the_trace_goes_to_authfi_unchanged_and
     with caplog.at_level("WARNING", logger="authfi"):
         options = await claude.options(model="claude-haiku-5-5", export_steps=True)
 
-    assert dict(options.env)[TRACES] == fake.issuer + "/otlp/v1/traces"
+    assert dict(options.env)[TRACES] == fake.issuer + "/gateway/otlp/v1/traces"
     assert "pip install 'authfi[otel]'" in caplog.text
 
 

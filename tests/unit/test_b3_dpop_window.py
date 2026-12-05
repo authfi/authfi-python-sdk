@@ -72,7 +72,7 @@ def test_a_refusal_never_downgrades_the_next_request_to_bearer(key: AgentKey) ->
         assert client.post(gateway.mcp_url, json=_tools_list()).status_code == 401
         client.post(gateway.mcp_url, json=_tools_list())
 
-    schemes = {r["headers"]["authorization"].partition(" ")[0] for r in gateway.requests if r["path"] == "/mcp"}
+    schemes = {r["headers"]["authorization"].partition(" ")[0] for r in gateway.requests if r["path"] == "/gateway/mcp"}
     assert schemes == {"DPoP"}  # no attempt, refused or retried, went out as Bearer
     assert "token_dpop_proof_required" not in gateway.refused_proofs
 
@@ -85,11 +85,11 @@ def test_a_nonce_retry_is_a_new_proof_for_the_same_request(key: AgentKey) -> Non
         client = agent.gateway().http_client()
         assert client.post(gateway.mcp_url, json=_tools_list()).status_code == 200
 
-    sent = [r for r in gateway.requests if r["path"] == "/mcp"]
+    sent = [r for r in gateway.requests if r["path"] == "/gateway/mcp"]
     assert len(sent) == 2  # asked, then answered
     proofs = [httpx.Headers(r["headers"])["dpop"] for r in sent]
     assert proofs[0] != proofs[1]
-    (accepted,) = [p for p in gateway.proofs if p["path"] == "/mcp"]
+    (accepted,) = [p for p in gateway.proofs if p["path"] == "/gateway/mcp"]
     assert accepted["claims"]["nonce"] == gateway._nonce  # pyright: ignore[reportPrivateUsage]
 
 

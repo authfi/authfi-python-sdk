@@ -24,7 +24,7 @@ for pending in adk.held_approvals(events):             # approval_id, tool, args
     events = await send(adk.answer(pending, confirmed=True))   # once the person decided in AuthFI
 ```
 
-- **Model:** Claude through LiteLLM on `<issuer>/llm`. **Tools:** the gateway's, as an ADK MCP toolset on `<issuer>/mcp`.
+- **Model:** Claude through LiteLLM on `<issuer>/gateway/llm`. **Tools:** the gateway's, as an ADK MCP toolset on `<issuer>/gateway/mcp`.
 - **Approval** is ADK's own confirmation request, answered on AuthFI's decision.
 - **Steps:** `adk.export_steps()`.
 

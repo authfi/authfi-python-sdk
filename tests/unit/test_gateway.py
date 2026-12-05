@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Iterator
 from types import SimpleNamespace
@@ -17,6 +16,7 @@ from authfi import (
     AsyncAuthFI,
     AsyncGateway,
     AuthFI,
+    AuthFIError,
     ConfigurationError,
     Gateway,
     GatewayTokenRefused,
@@ -25,7 +25,18 @@ from authfi import (
 from authfi.agents import AgentAuth
 from authfi.gateway import token_refusal
 from tests.agent_platform import AGENT, AgentPlatform
-from tests.support import FakeClock, RpcError, fixture_json, json_response
+from tests.support import (
+    FakeClock,
+    RpcError,
+    fixture_json,
+    handle_result,
+    held_result,
+    json_response,
+    refused_result,
+    route_cloud,
+    tool_answer,
+    tool_arguments,
+)
 
 HOLD_ID = "7f1c2a9e-5d1b-4f3a-9a77-2b0c8e1d4f00"
 
@@ -126,9 +137,10 @@ def test_a_model_written_approval_id_is_removed_and_logged(agent: AgentAuth, cap
 
 def test_model_base_urls(agent: AgentAuth, platform: AgentPlatform) -> None:
     gateway = agent.gateway()
-    assert gateway.mcp_url == platform.issuer + "/mcp"
-    assert gateway.model_base_url("anthropic") == platform.issuer + "/mcp"
-    assert gateway.model_base_url("openai") == platform.issuer + "/mcp/v1"
+    assert gateway.mcp_url == platform.issuer + "/gateway/mcp"
+    assert gateway.llm_url == platform.issuer + "/gateway/llm"
+    assert gateway.model_base_url("anthropic") == platform.issuer + "/gateway/llm"
+    assert gateway.model_base_url("openai") == platform.issuer + "/gateway/llm/v1"
     with pytest.raises(ConfigurationError):
         gateway.model_base_url("gemini")  # type: ignore[arg-type]
 
@@ -143,7 +155,7 @@ class GatewayServer:
         self.seen: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/mcp":
+        if request.url.path == "/gateway/mcp":
             self.seen.append(request)
             if self.status == 401:
                 return httpx.Response(401, headers={"WWW-Authenticate": 'Bearer error="invalid_token"'})
@@ -196,7 +208,7 @@ def test_a_refused_token_is_found_in_whatever_the_caller_raised(
 
 
 def test_token_refusal_finds_a_401_in_a_group() -> None:
-    request = httpx.Request("POST", "https://acme.authfi.io/mcp")
+    request = httpx.Request("POST", "https://acme.authfi.io/gateway/mcp")
     response = httpx.Response(401, request=request, headers={"www-authenticate": "Bearer"})
     error = httpx.HTTPStatusError("401", request=request, response=response)
     found = token_refusal(ExceptionGroup("tasks", [ValueError("x"), error]))
@@ -209,7 +221,7 @@ def test_token_refusal_reads_a_provider_sdks_httpx2_answer() -> None:
     import anthropic
     import httpx2
 
-    request = httpx2.Request("POST", "https://acme.authfi.io/mcp/v1/messages")
+    request = httpx2.Request("POST", "https://acme.authfi.io/gateway/llm/v1/messages")
     response = httpx2.Response(
         401,
         request=request,
@@ -221,7 +233,7 @@ def test_token_refusal_reads_a_provider_sdks_httpx2_answer() -> None:
     assert found is not None
     assert found.challenge == 'Bearer error="invalid_token"'
     assert found.request_id == "afr-answer"
-    assert "acme.authfi.io/mcp/v1/messages" in str(found)
+    assert "acme.authfi.io/gateway/llm/v1/messages" in str(found)
 
 
 def test_token_refusal_ignores_other_statuses_and_bare_responses() -> None:
@@ -252,12 +264,12 @@ async def test_an_mcp_client_gets_a_refused_token_as_a_json_rpc_error() -> None:
         transport=cast(httpx.AsyncBaseTransport, _RefusalAsJsonRpc(httpx, httpx.MockTransport(answer), seen.append))
     ) as client:
         refused = await client.post(
-            "https://acme.authfi.io/mcp", json={"jsonrpc": "2.0", "id": 7, "method": "tools/call"}
+            "https://acme.authfi.io/gateway/mcp", json={"jsonrpc": "2.0", "id": 7, "method": "tools/call"}
         )
-        notification = await client.post("https://acme.authfi.io/mcp", json={"jsonrpc": "2.0", "method": "x"})
-        not_json = await client.post("https://acme.authfi.io/mcp", content=b"{")
-        stream = await client.get("https://acme.authfi.io/mcp")
-        fine = await client.post("https://acme.authfi.io/mcp", json={"id": 1}, headers={"x-case": "ok"})
+        notification = await client.post("https://acme.authfi.io/gateway/mcp", json={"jsonrpc": "2.0", "method": "x"})
+        not_json = await client.post("https://acme.authfi.io/gateway/mcp", content=b"{")
+        stream = await client.get("https://acme.authfi.io/gateway/mcp")
+        fine = await client.post("https://acme.authfi.io/gateway/mcp", json={"id": 1}, headers={"x-case": "ok"})
 
     assert refused.status_code == 200
     error = refused.json()["error"]
@@ -273,7 +285,7 @@ async def test_an_mcp_client_gets_a_refused_token_as_a_json_rpc_error() -> None:
     found = token_refusal(raised)
     assert found is not None
     assert found.challenge == 'Bearer error="invalid_token"'
-    assert "acme.authfi.io/mcp" in str(found)
+    assert "acme.authfi.io/gateway/mcp" in str(found)
     other = RuntimeError("x")
     other.error = SimpleNamespace(data={"authfi_refusal": "something else"})  # type: ignore[attr-defined]
     assert token_refusal(other) is None
@@ -285,7 +297,7 @@ async def test_the_mcp_client_factory(platform: AgentPlatform, key: AgentKey, cl
     async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as af:
         gateway = af.agent(AGENT, key).gateway()
         factory = gateway.mcp_client_factory()
-        gateway._saw(GatewayTokenRefused("https://acme.authfi.io/mcp", None))
+        gateway._saw(GatewayTokenRefused("https://acme.authfi.io/gateway/mcp", None))
         assert gateway.token_refused is not None
         client = factory({"X-Extra": "1"}, httpx.Timeout(5.0))
         async with client:
@@ -323,33 +335,21 @@ def test_a_client_for_another_httpx_package(agent: AgentAuth) -> None:
 # --- cloud credentials -----------------------------------------------------------------------------
 
 
-def cloud_route(platform: AgentPlatform, status: int, body: dict[str, Any]) -> list[dict[str, Any]]:
-    seen: list[dict[str, Any]] = []
+SECRET = {
+    "credential_id": "c1",
+    "provider": "aws",
+    "access_key_id": "AKIA1",
+    "secret_access_key": "MARKER-SECRET",
+    "session_token": "MARKER-SESSION",
+    "expiration": "2026-10-20T11:00:00Z",
+    "expires_in": 900,
+}
 
-    def door(request: httpx.Request) -> httpx.Response:
-        seen.append(json.loads(request.content))
-        return json_response(body, status=status)
 
-    platform.route("POST", "/mcp/v1/cloud/credentials", door)
-    return seen
-
-
-def test_cloud_credentials_issued(agent: AgentAuth, platform: AgentPlatform) -> None:
-    seen = cloud_route(
-        platform,
-        201,
-        {
-            "data": {
-                "credential_id": "c1",
-                "provider": "aws",
-                "access_key_id": "AKIA1",
-                "secret_access_key": "MARKER-SECRET",
-                "session_token": "MARKER-SESSION",
-                "expiration": "2026-10-20T11:00:00Z",
-                "expires_in": 900,
-            }
-        },
-    )
+def test_cloud_credentials_are_a_tool_call_then_a_redeem_on_the_mcp_door(
+    agent: AgentAuth, platform: AgentPlatform
+) -> None:
+    seen = route_cloud(platform, tool_answer(handle_result()), secret=SECRET)
     outcome = agent.gateway().cloud_credentials("prod", "deployer", session_policy={"Version": "2012-10-17"})
     assert outcome.kind == "issued"
     credential = outcome.credential
@@ -357,45 +357,68 @@ def test_cloud_credentials_issued(agent: AgentAuth, platform: AgentPlatform) -> 
     assert credential.access_key_id == "AKIA1"
     assert credential.secret_access_key == Secret("MARKER-SECRET")
     assert "MARKER" not in repr(credential)
-    assert seen[0] == {
+    assert tool_arguments(seen[0]) == {
         "account": "prod",
         "role": "deployer",
         "duration_seconds": 900,
         "session_policy": {"Version": "2012-10-17"},
     }
-    assert len(platform.calls("POST", "/mcp/v1/cloud/credentials")) == 1
+    assert [(r.method, r.url.path) for r in platform.requests if r.url.path.startswith("/gateway/mcp")] == [
+        ("POST", "/gateway/mcp"),
+        ("POST", "/gateway/mcp/cloud/credentials/c1/secret"),
+    ]
+    assert not [r for r in platform.requests if "/v1/cloud" in r.url.path]  # the old issuing door is never asked
 
 
 def test_cloud_credentials_held_then_retried_with_the_approval(agent: AgentAuth, platform: AgentPlatform) -> None:
-    seen = cloud_route(platform, 202, {"data": {"status": "approval_required", "approval_id": "apr-9", "message": "m"}})
+    seen = route_cloud(platform, tool_answer(held_result("apr-9")))
     outcome = agent.gateway().cloud_credentials("prod", "admin")
     assert outcome.kind == "approval_required"
     assert outcome.approval_id == "apr-9"
-    cloud_route(
-        platform, 201, {"data": {"credential_id": "c2", "provider": "gcp", "access_token": "T", "expires_in": 600}}
-    )
+    assert not [r for r in platform.requests if r.url.path.endswith("/secret")]  # a hold has nothing to redeem
+    secret = {"credential_id": "c2", "provider": "gcp", "access_token": "T", "expires_in": 600}
+    seen = route_cloud(platform, tool_answer(handle_result("c2")), secret=secret, credential_id="c2")
     issued = agent.gateway().cloud_credentials("prod", "admin", approval_id="apr-9")
     assert issued.credential is not None
     assert issued.credential.provider == "gcp"
     assert issued.credential.expires_at is not None
-    del seen
+    assert tool_arguments(seen[0])[APPROVAL_ARGUMENT] == "apr-9"
 
 
 @pytest.mark.parametrize(
-    ("status", "body", "error"),
+    ("answer", "error", "code"),
     [
-        (403, {"error": "ECLOUD004", "error_description": "role not granted"}, APIError),
-        (401, {"error": "unauthorized"}, GatewayTokenRefused),
-        (202, {"data": {"status": "approval_required"}}, APIError),
-        (201, {}, APIError),
+        (tool_answer(refused_result("ECLOUD004", "role not granted")), APIError, "ECLOUD004"),
+        (tool_answer(rpc_error={"code": -32601, "message": "no such tool"}), APIError, "jsonrpc_-32601"),
+        (tool_answer({"content": [], "isError": False}), APIError, "invalid_response"),
+        (json_response({"error": "unauthorized"}, 401), GatewayTokenRefused, None),
+        (json_response({"error": "ECLOUDCRED003"}, 403), APIError, None),
+        (json_response({}, 202), AuthFIError, None),
     ],
 )
 def test_cloud_credentials_refusals(
-    agent: AgentAuth, platform: AgentPlatform, status: int, body: dict[str, Any], error: type[Exception]
+    agent: AgentAuth, platform: AgentPlatform, answer: Any, error: type[Exception], code: str | None
 ) -> None:
-    cloud_route(platform, status, body)
-    with pytest.raises(error):
+    route_cloud(platform, answer)
+    with pytest.raises(error) as caught:
         agent.gateway().cloud_credentials("prod", "admin")
+    assert code is None or getattr(caught.value, "code", None) == code
+
+
+def test_a_credential_whose_secret_is_refused_is_an_error_not_a_credential(
+    agent: AgentAuth, platform: AgentPlatform
+) -> None:
+    route_cloud(platform, tool_answer(handle_result()))
+    platform.route("POST", "/gateway/mcp/cloud/credentials/c1/secret", json_response({"error": "ECLOUDCRED014"}, 409))
+    with pytest.raises(APIError):
+        agent.gateway().cloud_credentials("prod", "deployer")
+
+
+def test_the_cloud_tool_call_is_never_sent_twice(agent: AgentAuth, platform: AgentPlatform) -> None:
+    seen = route_cloud(platform, json_response({"error": "busy"}, 503))
+    with pytest.raises(APIError):
+        agent.gateway().cloud_credentials("prod", "deployer")
+    assert len(seen) == 1  # a retry after it was sent could issue a second credential
 
 
 def test_cloud_credentials_arguments(agent: AgentAuth) -> None:
@@ -426,11 +449,11 @@ async def test_the_async_gateway(platform: AgentPlatform, key: AgentKey, clock: 
         own = gateway.new_http_client({"X-Extra": "1"})
         assert isinstance(own, httpx.AsyncClient)
         await own.aclose()
-        cloud_route(platform, 202, {"data": {"approval_id": "apr-1"}})
+        route_cloud(platform, tool_answer(held_result("apr-1")))
         assert (await gateway.cloud_credentials("a", "r")).approval_id == "apr-1"
-        cloud_route(platform, 201, {"data": {"credential_id": "c", "provider": "aws"}})
+        route_cloud(platform, tool_answer(handle_result()), secret={"credential_id": "c1", "provider": "aws"})
         assert (await gateway.cloud_credentials("a", "r")).kind == "issued"
-        cloud_route(platform, 401, {})
+        route_cloud(platform, json_response({}, 401))
         with pytest.raises(GatewayTokenRefused):
             await gateway.cloud_credentials("a", "r")
         with pytest.raises(ConfigurationError):
@@ -491,12 +514,12 @@ def test_learn_nonce_from_keeps_the_nonce_of_a_use_dpop_nonce_answer_and_nothing
     from authfi import _dpop
     from authfi.gateway import learn_nonce_from
 
-    url = "https://nonce-learner.authfi.io/mcp/v1/messages"
+    url = "https://nonce-learner.authfi.io/gateway/llm/v1/messages"
     asked = httpx.Response(401, headers={"www-authenticate": 'DPoP error="use_dpop_nonce"', "dpop-nonce": "n-1"})
     assert learn_nonce_from(asked, url)
     assert _dpop.nonces.get(url) == "n-1"
 
-    other = "https://other-learner.authfi.io/mcp/v1/messages"
+    other = "https://other-learner.authfi.io/gateway/llm/v1/messages"
     for answer in (
         httpx.Response(401, headers={"www-authenticate": 'Bearer error="invalid_token"', "dpop-nonce": "n-2"}),
         httpx.Response(403, headers={"www-authenticate": 'DPoP error="use_dpop_nonce"', "dpop-nonce": "n-2"}),

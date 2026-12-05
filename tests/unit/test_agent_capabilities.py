@@ -41,7 +41,7 @@ from authfi import (
 )
 from authfi._protocol.oauth import b64url
 from authfi.agents import AgentAuth, AsyncAgentAuth
-from tests.fake_agent_gateway import CLOUD_PATH, OUTSIDE, AgentGateway, Template, thumbprint
+from tests.fake_agent_gateway import OUTSIDE, AgentGateway, Template, thumbprint
 from tests.fake_gateway import ALLOWED, STEP_UP
 from tests.support import FakeClock
 
@@ -87,7 +87,7 @@ def call(client: httpx.Client, gateway: AgentGateway, tool: str, **args: Any) ->
 
 
 def mcp_proofs(gateway: AgentGateway) -> list[dict[str, Any]]:
-    return [p for p in gateway.proofs if p["path"] == "/mcp"]
+    return [p for p in gateway.proofs if p["path"] == "/gateway/mcp"]
 
 
 def ath(token: str) -> str:
@@ -116,7 +116,7 @@ def test_the_token_is_bound_at_mint_and_every_gateway_call_proves_it(gw: AgentGa
         assert proof["claims"]["htm"] == "POST" and proof["claims"]["ath"] == ath(token)
         assert thumbprint(proof["jwk"]) == bound
     assert sent[0]["claims"]["jti"] != sent[1]["claims"]["jti"]  # a new proof per request
-    assert all(r["headers"]["authorization"].startswith("DPoP ") for r in gw.requests if r["path"] == "/mcp")
+    assert all(r["headers"]["authorization"].startswith("DPoP ") for r in gw.requests if r["path"] == "/gateway/mcp")
 
 
 def test_reading_an_approval_proves_the_bound_token(gw: AgentGateway, key: AgentKey) -> None:
@@ -148,7 +148,9 @@ def test_a_token_the_platform_left_unbound_is_sent_as_bearer(key: AgentKey) -> N
         client = agent.gateway().http_client()
         assert client.post(gateway.mcp_url, json=rpc("tools/list")).status_code == 200
         assert agent.bound_key() is None
-    assert all(r["headers"]["authorization"].startswith("Bearer ") for r in gateway.requests if r["path"] == "/mcp")
+    assert all(
+        r["headers"]["authorization"].startswith("Bearer ") for r in gateway.requests if r["path"] == "/gateway/mcp"
+    )
     assert "dpop" not in gateway.requests[-1]["headers"]
 
 
@@ -201,7 +203,7 @@ def test_a_replayed_proof_is_refused(gw: AgentGateway, key: AgentKey) -> None:
 def test_a_proof_for_another_url_is_refused(gw: AgentGateway, key: AgentKey) -> None:
     with AuthFI(gw.issuer) as af:
         agent = af.agent(AGENT, key)
-        headers = agent.headers("POST", gw.issuer + "/mcp/v1/messages")
+        headers = agent.headers("POST", gw.issuer + "/gateway/llm/v1/messages")
         assert httpx.post(gw.mcp_url, json=rpc("tools/list"), headers=headers).status_code == 401
     assert gw.refused_proofs[-1] == "dpop_proof_htu_mismatch"
 
@@ -247,10 +249,10 @@ def test_a_nonce_challenge_at_the_gateway_is_answered_once_and_remembered(key: A
         assert client.post(gateway.mcp_url, json=rpc("tools/list")).status_code == 200  # nonce learned at mint
         assert gateway.nonce_challenges == 1
         gateway._nonce = "nonce-rotated"
-        before = len([r for r in gateway.requests if r["path"] == "/mcp"])
+        before = len([r for r in gateway.requests if r["path"] == "/gateway/mcp"])
         assert client.post(gateway.mcp_url, json=rpc("tools/list")).status_code == 200
         assert gateway.nonce_challenges == 2
-        assert len([r for r in gateway.requests if r["path"] == "/mcp"]) - before == 2  # asked, then answered
+        assert len([r for r in gateway.requests if r["path"] == "/gateway/mcp"]) - before == 2  # asked, then answered
         assert mcp_proofs(gateway)[-1]["claims"]["nonce"] == "nonce-rotated"
         assert client.post(gateway.mcp_url, json=rpc("tools/list")).status_code == 200
         assert gateway.nonce_challenges == 2  # the new nonce is the one it sends now
@@ -294,14 +296,14 @@ def test_cloud_credentials_are_short_lived_and_proved(gw: AgentGateway, key: Age
     assert outcome.credential.access_key_id == "ASIAFAKE"
     assert "fake-secret" not in repr(outcome.credential)
     assert gw.cloud_calls[-1]["request"] == {"account": "prod", "role": "deployer", "duration_seconds": 300}
-    proof = [p for p in gw.proofs if p["path"] == CLOUD_PATH][-1]
+    proof = [p for p in gw.proofs if p["path"] == "/gateway/mcp"][-1]
     assert proof["claims"]["htm"] == "POST" and "ath" in proof["claims"]
 
 
 def test_a_cloud_role_that_is_not_granted_is_refused_with_the_platforms_code(gw: AgentGateway, key: AgentKey) -> None:
     with AuthFI(gw.issuer) as af, pytest.raises(APIError) as caught:
         af.agent(AGENT, key).cloud.credentials("prod", "root")
-    assert caught.value.code == "ECLOUDCRED003" and caught.value.status == 403
+    assert caught.value.code == "ECLOUDCRED003"  # a refusal is a tool result: the HTTP answer is 200
 
 
 def test_cloud_credentials_that_need_a_person_wait_and_are_sent_again(gw: AgentGateway, key: AgentKey) -> None:
@@ -421,7 +423,7 @@ def test_exchanging_a_persons_token_for_the_gateway(gw: AgentGateway, key: Agent
         agent = af.agent(AGENT, key)
         delegated = agent.exchange(person())
         claims = jwt.decode(delegated.token(), options={"verify_signature": False})
-        assert claims["aud"] == gw.issuer + "/mcp" and claims["act"]["sub"] == AGENT
+        assert claims["aud"] == gw.issuer + "/gateway/mcp" and claims["act"]["sub"] == AGENT
         assert delegated.bound_key() is not None
         assert Gateway(af, delegated).http_client().post(gw.mcp_url, json=rpc("tools/list")).status_code == 200
     form = gw.exchanges[-1]
@@ -718,7 +720,7 @@ def test_a_person_acting_token_answers_a_nonce_challenge_once(key: AgentKey, clo
 def test_a_token_for_aufis_own_resource_is_bound_and_answers_a_nonce(key: AgentKey) -> None:
     with AgentGateway(nonce=True) as gateway, AuthFI(gateway.issuer) as af:
         agent = af.agent(AGENT, key)
-        own = agent.for_resource(gateway.issuer + "/mcp")
+        own = agent.for_resource(gateway.issuer + "/gateway/mcp")
         assert own.headers("POST", gateway.mcp_url)["Authorization"].startswith("DPoP ")
         rotated(gateway)
         client = Gateway(af, own).http_client()
@@ -730,7 +732,7 @@ async def test_the_asyncio_credentials_answer_a_nonce_challenge_once(key: AgentK
     with AgentGateway(nonce=True) as gateway:
         async with AsyncAuthFI(gateway.issuer, clock=clock) as af:
             agent = af.agent(AGENT, key)
-            own = agent.for_resource(gateway.issuer + "/mcp")
+            own = agent.for_resource(gateway.issuer + "/gateway/mcp")
             delegated = await agent.token_as_user("priya@acme.com", binding_message="Refund order 4411")
             async with await agent.task("support.refund", subject_token=person(), params={}) as task:
                 credentials: list[tuple[AsyncTokenSource, httpx.AsyncClient]] = [

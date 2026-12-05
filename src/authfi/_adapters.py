@@ -7,6 +7,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from authfi.agents import AgentAuth, AsyncAgentAuth
+from authfi.agents.task import AsyncTask, Task
 from authfi.errors import ConfigurationError
 from authfi.gateway import AsyncGateway, Gateway
 from authfi.machine import AsyncClientCredentials, ClientCredentials
@@ -31,9 +32,9 @@ def _project(source: object, project: object) -> Any:
 
 
 def _agents_own(source: object, project: object) -> Gateway | AsyncGateway | None:
-    if isinstance(source, AgentAuth | AsyncAgentAuth | ClientCredentials | AsyncClientCredentials) and (
-        project is None or project is source.project
-    ):
+    if isinstance(
+        source, AgentAuth | AsyncAgentAuth | ClientCredentials | AsyncClientCredentials | Task | AsyncTask
+    ) and (project is None or project is source.project):
         return source.gateway()
     return None
 
@@ -43,9 +44,9 @@ def gateway_for(
 ) -> Gateway | AsyncGateway:
     """The gateway for a credential: a :class:`Gateway` for a blocking one, an :class:`AsyncGateway` for asyncio.
 
-    An agent or a machine client (client credentials) has one gateway for its life, so every adapter built on
-    the same credential shares it (and its HTTP clients, and its run); a token the agent holds for a person
-    gets a gateway of its own.
+    An agent, a task or a machine client (client credentials) has one gateway for its life, so every adapter built
+    on the same credential shares it (and its HTTP clients, and its run), and it holds a token for each door; a token
+    the agent holds for a person gets a gateway of its own, with a token for the MCP door only.
     """
     shared = _agents_own(source, project)
     if shared is not None:

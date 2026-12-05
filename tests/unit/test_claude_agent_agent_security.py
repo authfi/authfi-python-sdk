@@ -65,7 +65,7 @@ async def test_the_in_process_tools_prove_the_key_and_answer_a_nonce(
     answer = await claude._handler(ALLOWED)(ARGS)  # pyright: ignore[reportPrivateUsage]
 
     assert "answered for pallets/flask" in str(answer)
-    calls = [r for r in gw.requests if r["path"] == "/mcp"]
+    calls = [r for r in gw.requests if r["path"] == "/gateway/mcp"]
     assert calls and all(r["headers"]["authorization"].startswith("DPoP ") for r in calls)
     assert gw.nonce_challenges >= 2 and gw.refused_proofs == []
 
@@ -120,8 +120,8 @@ async def test_claude_codes_model_calls_and_the_tools_are_one_run_of_the_key(
 
     assert answer.status_code == 200
     assert b"event: message_start" in answer.content  # the stream came through
-    (model,) = [call for call in gw.run_calls if call[0] == "/mcp/v1/messages"]
-    tools = [call for call in gw.run_calls if call[0] == "/mcp"]
+    (model,) = [call for call in gw.run_calls if call[0] == "/gateway/llm/v1/messages"]
+    tools = [call for call in gw.run_calls if call[0] == "/gateway/mcp"]
     assert tools
     assert {run for _, run, _ in [model, *tools]} == {model[1]}  # one run, the tools' and the model's
     assert {scheme for _, _, scheme in [model, *tools]} == {"dpop"}  # of the key: no Bearer call is on the agent's run
@@ -136,7 +136,7 @@ async def test_the_gateway_never_sees_what_claude_code_sent_as_its_key(
 
     await _model_call(base_url)
 
-    (request,) = [r for r in gw.requests if r["path"] == "/mcp/v1/messages"]
+    (request,) = [r for r in gw.requests if r["path"] == "/gateway/llm/v1/messages"]
     assert "x-api-key" not in request["headers"]
     assert CLAUDE_CODES_KEY not in str(request["headers"])
     assert request["headers"]["authorization"].startswith("DPoP ")
@@ -202,7 +202,7 @@ async def test_only_the_model_call_is_forwarded(gw: AgentGateway, project: Async
         await _model_call(base_url, "/v1/cloud/credentials"),  # the cloud credential door, with the agent's proof
         await _model_call(base_url, "/v1/messages/count_tokens"),
         await _model_call(base_url, "/v1/chat/completions"),
-        await _model_call(base_url, "/mcp"),  # the tool door
+        await _model_call(base_url, "/gateway/mcp"),  # the tool door
         await _model_call(base_url, "/oauth/token"),
         await _model_call(base_url, "/v1/messages?" + "a" * 500),  # a query that is not one of Claude Code's
     ]
@@ -310,7 +310,7 @@ async def test_a_chunked_model_call_is_forwarded(gw: AgentGateway, project: Asyn
     answer = await _raw(host, port, request)
 
     assert answer.startswith(b"HTTP/1.1 200")
-    assert [r for r in gw.run_calls if r[0] == "/mcp/v1/messages"]
+    assert [r for r in gw.run_calls if r[0] == "/gateway/llm/v1/messages"]
 
 
 async def test_a_head_that_never_ends_is_closed(
@@ -396,7 +396,7 @@ async def test_the_callers_user_agent_is_the_calls_client(
         await http.post(base_url + "/v1/messages", headers={"User-Agent": agent}, json=MODEL_REQUEST)
         await http.post(base_url + "/v1/messages", headers={"User-Agent": "authfi-loopback"}, json=MODEL_REQUEST)
 
-    seen = [r["headers"]["user-agent"] for r in gw.requests if r["path"] == "/mcp/v1/messages"]
+    seen = [r["headers"]["user-agent"] for r in gw.requests if r["path"] == "/gateway/llm/v1/messages"]
     assert seen == [agent, "authfi-loopback"]
 
 
@@ -473,7 +473,7 @@ async def test_the_call_made_for_a_tool_names_the_model_request_that_asked_for_i
     calls = [
         r
         for r in gw.requests
-        if r["path"] == "/mcp" and cast("dict[str, Any]", r["json"] or {}).get("method") == "tools/call"
+        if r["path"] == "/gateway/mcp" and cast("dict[str, Any]", r["json"] or {}).get("method") == "tools/call"
     ]
     assert _traceparent_of(calls[0]) == STEP
     assert _traceparent_of(calls[1]).endswith("-00")  # a call nobody saw the model ask for names no step

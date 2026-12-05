@@ -83,7 +83,7 @@ async def test_the_model_carries_the_agents_token_and_no_openai_key(
 
     assert result.final_output == "Done."
     (request,) = fake.model_requests()
-    assert request["path"] == "/mcp/v1/messages"
+    assert request["path"] == "/gateway/llm/v1/messages"
     assert request["headers"]["authorization"] == "Bearer tok-minted-1"
     assert request["headers"].get("x-api-key") in (None, "authfi-sets-the-token-per-request")
 
@@ -96,7 +96,7 @@ async def test_an_openai_compatible_model_uses_the_gateways_client(
 
     assert result.final_output == "Done."
     chat = [r for r in fake.requests if r["path"].endswith("/v1/chat/completions")]
-    assert chat[0]["path"] == "/mcp/v1/chat/completions"
+    assert chat[0]["path"] == "/gateway/llm/v1/chat/completions"
     assert chat[0]["headers"]["authorization"] == "Bearer tok-minted-1"
 
 
@@ -561,7 +561,7 @@ async def test_export_steps_sends_the_agents_steps_to_authfi_without_the_words(
         assert step["attributes"]["authfi.agent_id"] == AGENT
         assert step["attributes"]["authfi.run_id"] == integration.run_id
         assert step["headers"]["authorization"].startswith("Bearer tok-minted-")
-    posted = b"".join(r["body"] for r in fake.requests if r["path"] == "/otlp/v1/traces")
+    posted = b"".join(r["body"] for r in fake.requests if r["path"] == "/gateway/otlp/v1/traces")
     assert b"ada@example.com" not in posted  # the bridge never reads the words
     assert not any(t.encode() in posted for t in fake.minted)
     execute = next(s for s in steps if s["name"].startswith("execute_tool "))

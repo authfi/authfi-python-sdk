@@ -39,7 +39,7 @@ from authfi.errors import InvalidCallback, OAuthError
 from tests.support import Platform, b64url, json_response
 
 ISSUER = "https://acme.authfi.io"
-LLM = ISSUER + "/llm"
+LLM = ISSUER + "/gateway/llm"
 REGISTER = "/oauth/register"
 
 
@@ -96,7 +96,7 @@ class FakeAS:
         self.issued = 0
         self.rebinding_status = 0
         self.expires_in = 900
-        self.aud: list[str] = [platform.issuer + "/llm"]
+        self.aud: list[str] = [platform.issuer + "/gateway/llm"]
         platform.route("POST", REGISTER, self.register)
         platform.route("POST", "/oauth/token", self.token)
         platform.route("POST", "/oauth/token/revoke", self.revoke)
@@ -404,7 +404,7 @@ def test_a_registration_answer_that_issues_a_secret_is_refused() -> None:
 def test_a_token_for_another_door_is_not_kept(
     platform: Platform, server: FakeAS, vault: MemoryVault, config_dir: Path
 ) -> None:
-    server.aud = [ISSUER + "/mcp"]
+    server.aud = [ISSUER + "/gateway/mcp"]
     with pytest.raises(LoginError) as caught:
         _login.login(runtime(platform, vault, config_dir, opener=browser(server)), ISSUER, timeout=10)
     assert caught.value.code == "wrong_audience"
@@ -873,24 +873,25 @@ GOOD_BASE_URLS = [
     LLM,
     LLM + "/",
     LLM + "/v1",
-    "HTTPS://ACME.authfi.io/llm",
-    "https://acme.authfi.io:443/llm",
+    "HTTPS://ACME.authfi.io/gateway/llm",
+    "https://acme.authfi.io:443/gateway/llm",
 ]
 BAD_BASE_URLS = [
-    "https://evil.example/llm",
-    "https://acme.authfi.io.evil.example/llm",
-    "https://evil.example/https://acme.authfi.io/llm",
-    "http://acme.authfi.io/llm",
-    "https://user:pw@acme.authfi.io/llm",
-    "https://acme.authfi.io@evil.example/llm",
-    "https://acme.authfi.io:8443/llm",
+    "https://evil.example/gateway/llm",
+    "https://acme.authfi.io.evil.example/gateway/llm",
+    "https://evil.example/https://acme.authfi.io/gateway/llm",
+    "http://acme.authfi.io/gateway/llm",
+    "https://user:pw@acme.authfi.io/gateway/llm",
+    "https://acme.authfi.io@evil.example/gateway/llm",
+    "https://acme.authfi.io:8443/gateway/llm",
     "https://acme.authfi.io",
-    "https://acme.authfi.io/mcp",
-    "https://acme.authfi.io/llmx",
-    "https://acme.authfi.io/llm/../x",
-    "https://acme.authfi.io/llm/%2e%2e/x",
-    "https://acme.authfi.io/llm?next=https://evil.example",
-    "https://acme.authfi.io//llm",
+    "https://acme.authfi.io/gateway/mcp",
+    "https://acme.authfi.io/gateway/llmx",
+    "https://acme.authfi.io/gateway/llm/../x",
+    "https://acme.authfi.io/gateway/llm/%2e%2e/x",
+    "https://acme.authfi.io/gateway/llm?next=https://evil.example",
+    "https://acme.authfi.io/gateway//llm",
+    "https://acme.authfi.io/llm",
     "not a url",
 ]
 
@@ -928,7 +929,7 @@ def test_the_token_command_prints_nothing_when_the_base_url_points_elsewhere(
     monkeypatch.setattr(_login, "open_vault", lambda: vault)
     monkeypatch.setattr(cli_module, "_http_client", lambda: platform.client())
     monkeypatch.setenv("AUTHFI_CONFIG_DIR", str(config_dir))
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://evil.example/llm")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://evil.example/gateway/llm")
     assert cli_module.main(["token", "--resource", "llm", "--issuer", ISSUER]) == 1
     out = capsys.readouterr()
     assert out.out == "" and "ANTHROPIC_BASE_URL" in out.err and "evil.example" in out.err
@@ -1154,7 +1155,7 @@ def test_the_issuer_and_the_resource_come_from_discovery_not_from_the_typed_host
     rt = runtime(platform, vault, config_dir, opener=opener)
     assert _login.login(rt, ISSUER, timeout=10) == 0
     query = {k: v[0] for k, v in parse_qs(urlsplit(seen[0]).query).items()}
-    assert query["resource"] == CUSTOM + "/llm"
+    assert query["resource"] == CUSTOM + "/gateway/llm"
     data = json.loads((config_dir / "login.json").read_text())
     assert data["default_issuer"] == CUSTOM and data["aliases"] == {ISSUER: CUSTOM}
     assert vault.get(_login.slot(CUSTOM, config_dir), "refresh") in server.live
@@ -1164,9 +1165,13 @@ def test_the_issuer_and_the_resource_come_from_discovery_not_from_the_typed_host
     token = _login.access_token(runtime(platform, vault, config_dir), ISSUER)
     assert token and platform.requests == []
     # the tool's base URL must name the issuer the token is for, not the alias that was typed
-    _login.access_token(runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": CUSTOM + "/llm"}), ISSUER)
+    _login.access_token(
+        runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": CUSTOM + "/gateway/llm"}), ISSUER
+    )
     with pytest.raises(LoginError) as refused:
-        _login.access_token(runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": ISSUER + "/llm"}), ISSUER)
+        _login.access_token(
+            runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": ISSUER + "/gateway/llm"}), ISSUER
+        )
     assert refused.value.code == "environment_refused"
     assert _login.logout(runtime(platform, vault, config_dir), ISSUER) == 0
     assert vault.values == {} and server.revoked
@@ -1574,7 +1579,12 @@ def test_logout_can_forget_what_login_allowed(
 def test_allow_env_takes_only_the_names_the_guard_can_allow(
     platform: Platform, server: FakeAS, vault: MemoryVault, config_dir: Path
 ) -> None:
-    for bad in ("HTTPS_PROXY=http://x", "ANTHROPIC_BASE_URL=https://evil.example/llm", "NODE_EXTRA_CA_CERTS=", "x"):
+    for bad in (
+        "HTTPS_PROXY=http://x",
+        "ANTHROPIC_BASE_URL=https://evil.example/gateway/llm",
+        "NODE_EXTRA_CA_CERTS=",
+        "x",
+    ):
         with pytest.raises(LoginError) as caught:
             _login.login(runtime(platform, vault, config_dir), ISSUER, allow_env=[bad])
         assert caught.value.code == "bad_allow"

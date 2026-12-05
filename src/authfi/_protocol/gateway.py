@@ -16,11 +16,13 @@ model: :data:`HOLD_MESSAGE` is, and the approval id travels outside the model.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
+from urllib.parse import quote
 
 from authfi._protocol.errors import api_error
 from authfi._protocol.http import HttpRequest, HttpResponse, Retry
@@ -29,7 +31,8 @@ from authfi.secret import Secret
 
 __all__ = [
     "APPROVAL_ARGUMENT",
-    "CLOUD_PATH",
+    "CLOUD_SECRET_PATH",
+    "CLOUD_TOOL",
     "HOLD_MESSAGE",
     "MAX_CLOUD_SECONDS",
     "OTHER_RUN_REFUSAL",
@@ -42,7 +45,9 @@ __all__ = [
     "ToolOutcome",
     "ToolRefused",
     "cloud_request",
+    "cloud_secret_request",
     "parse_cloud",
+    "parse_cloud_issue",
     "read_result",
     "scope_of",
     "strip_approval_argument",
@@ -60,8 +65,11 @@ SCOPE_META = "io.authfi/scope"
 GOVERNANCE_ANNOTATION = "io.authfi/governance"
 #: What a model is told about a held call: the wait, never an instruction or an id.
 HOLD_MESSAGE = "This action is waiting for a person's approval in AuthFI."
-#: The gateway's cloud-credential door, under the model routes.
-CLOUD_PATH = "/mcp/v1/cloud/credentials"
+#: The gateway's own tool that issues a cloud credential handle (the MCP door, ``<issuer>/gateway/mcp``).
+CLOUD_TOOL = "cloud.credentials"
+#: Where a handle's secret is redeemed, under the MCP door: ``<issuer>/gateway/mcp`` + this +
+#: ``/{credential_id}/secret``.
+CLOUD_SECRET_PATH = "/cloud/credentials"
 
 # The shape of the gateway's hold message, which tests/fixtures/mcp/hold-result.json holds verbatim:
 # "Waiting for approval <id> (<code>). A person must approve this action in the AuthFI console. ..."
@@ -341,7 +349,7 @@ class CloudCredential:
 
 
 def cloud_request(
-    api_origin: str,
+    mcp_url: str,
     authorization: Mapping[str, str],
     *,
     account: str,
@@ -351,26 +359,90 @@ def cloud_request(
     approval_id: str | None,
     dpop: Callable[[str, str, str | None], str] | None = None,
 ) -> HttpRequest:
-    """``POST <api origin>/mcp/v1/cloud/credentials``. Never retried after send: it may open an approval."""
+    """A ``tools/call`` of ``cloud.credentials`` to ``mcp_url``. Never retried after send: it may open an approval."""
     for name, value in (("account", account), ("role", role)):
         if not isinstance(cast(object, value), str) or not value.strip():
             raise ConfigurationError(f"cloud_credentials needs the {name}")
     if not 0 < expires_in <= MAX_CLOUD_SECONDS:
         raise ConfigurationError(f"expires_in must be 1 to {MAX_CLOUD_SECONDS} seconds")
-    body: dict[str, Any] = {"account": account, "role": role, "duration_seconds": int(expires_in)}
+    arguments: dict[str, Any] = {"account": account, "role": role, "duration_seconds": int(expires_in)}
     if session_policy:
-        body["session_policy"] = dict(session_policy)
+        arguments["session_policy"] = dict(session_policy)
     if approval_id:
-        body["approval_id"] = approval_id
+        arguments[APPROVAL_ARGUMENT] = approval_id
     return HttpRequest(
         "POST",
-        api_origin + CLOUD_PATH,
-        what="the cloud credential door",
+        mcp_url,
+        what="the cloud.credentials tool",
         headers={"Accept": "application/json", **authorization},
-        json_body=body,
+        json_body={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": CLOUD_TOOL, "arguments": arguments},
+        },
         retry=Retry.NEVER_AFTER_SEND,
         dpop=dpop,
     )
+
+
+def cloud_secret_request(
+    mcp_url: str,
+    authorization: Mapping[str, str],
+    credential_id: str,
+    *,
+    dpop: Callable[[str, str, str | None], str] | None = None,
+) -> HttpRequest:
+    """``POST <issuer>/gateway/mcp/cloud/credentials/{credential_id}/secret``: the handle's secret, once."""
+    if not credential_id.strip():
+        raise ConfigurationError("cloud_secret needs the credential id the gateway issued")
+    return HttpRequest(
+        "POST",
+        f"{mcp_url}{CLOUD_SECRET_PATH}/{quote(credential_id, safe='')}/secret",
+        what="the cloud credential secret door",
+        headers={"Accept": "application/json", **authorization},
+        json_body={},
+        retry=Retry.NEVER_AFTER_SEND,
+        dpop=dpop,
+    )
+
+
+def _handle_of(result: object) -> Mapping[str, Any] | None:
+    """The handle in a ``cloud.credentials`` result: its ``structuredContent``, else the JSON in its text."""
+    structured = _field(result, "structuredContent")
+    if isinstance(structured, Mapping):
+        return cast(Mapping[str, Any], structured)
+    try:
+        parsed: object = json.loads(_text_of(result))
+    except ValueError:
+        return None
+    return cast(Mapping[str, Any], parsed) if isinstance(parsed, dict) else None
+
+
+def parse_cloud_issue(response: HttpResponse) -> tuple[str | None, str | None]:
+    """``(credential_id, None)`` when a handle was issued, ``(None, approval_id)`` when a person must approve."""
+    if response.status != 200:
+        raise api_error(response, "the cloud.credentials tool")
+    rpc = response.json_object() or {}
+    error = rpc.get("error")
+    if isinstance(error, dict):
+        detail = cast(dict[str, Any], error)
+        message = detail.get("message")
+        raise APIError(f"jsonrpc_{detail.get('code')}", message if isinstance(message, str) else None, response.status)
+    answered = rpc.get("result")
+    if not isinstance(answered, dict):
+        raise APIError("invalid_response", "the cloud.credentials tool answered no result", response.status)
+    result = cast(dict[str, Any], answered)
+    outcome = read_result(result)
+    if isinstance(outcome, ToolApprovalRequired):
+        return None, outcome.approval_id
+    if isinstance(outcome, ToolRefused):
+        raise APIError(outcome.code or outcome.error or "refused", outcome.reason, response.status)
+    handle = _handle_of(result)
+    credential_id = handle.get("credential_id") if handle is not None else None
+    if not isinstance(credential_id, str) or not credential_id:
+        raise APIError("invalid_response", "the cloud.credentials tool answered no credential handle", response.status)
+    return credential_id, None
 
 
 def _secret(data: Mapping[str, Any], name: str) -> Secret | None:
@@ -391,30 +463,22 @@ def _expiry(data: Mapping[str, Any], now: float) -> datetime | None:
     return None
 
 
-def parse_cloud(response: HttpResponse, now: float) -> tuple[CloudCredential | None, str | None]:
-    """``(credential, None)`` when issued, ``(None, approval_id)`` when a person must approve."""
-    if response.status not in (201, 202):
-        raise api_error(response, "the cloud credential door")
+def parse_cloud(response: HttpResponse, now: float) -> CloudCredential:
+    """The credential a handle's secret door answered (200), with its secret parts."""
+    if response.status != 200:
+        raise api_error(response, "the cloud credential secret door")
     body = response.json_object() or {}
     data_obj = body.get("data")
     if not isinstance(data_obj, dict):
-        raise APIError("invalid_response", "the cloud credential door answered no data", response.status)
+        raise APIError("invalid_response", "the cloud credential secret door answered no data", response.status)
     data = cast(dict[str, Any], data_obj)
-    if response.status == 202:
-        approval_id = data.get("approval_id")
-        if not isinstance(approval_id, str) or not approval_id:
-            raise APIError("invalid_response", "the cloud credential door held the call without an approval id", 202)
-        return None, approval_id
     access_key = data.get("access_key_id")
-    return (
-        CloudCredential(
-            provider=str(data.get("provider") or ""),
-            credential_id=str(data.get("credential_id") or ""),
-            expires_at=_expiry(data, now),
-            access_key_id=access_key if isinstance(access_key, str) and access_key else None,
-            secret_access_key=_secret(data, "secret_access_key"),
-            session_token=_secret(data, "session_token"),
-            access_token=_secret(data, "access_token"),
-        ),
-        None,
+    return CloudCredential(
+        provider=str(data.get("provider") or ""),
+        credential_id=str(data.get("credential_id") or ""),
+        expires_at=_expiry(data, now),
+        access_key_id=access_key if isinstance(access_key, str) and access_key else None,
+        secret_access_key=_secret(data, "secret_access_key"),
+        session_token=_secret(data, "session_token"),
+        access_token=_secret(data, "access_token"),
     )
