@@ -1,4 +1,4 @@
-"""A token is for one door: models go to ``<issuer>/gateway/llm`` with a token minted for it, tools to ``<issuer>/gateway/mcp``."""
+"""A token is for one door: models go to ``<issuer>/gateway/llm`` with a token minted for it, tools to the MCP door."""
 
 from __future__ import annotations
 
@@ -212,7 +212,15 @@ def test_plain_paths_pick_their_door_whatever_the_case_or_port_of_the_host(
 
 @pytest.mark.parametrize(
     "path",
-    ["/gateway/llm/../mcp", "/gateway/mcp/../llm/v1/x", "/gateway/%6Cllm/v1/x", "/gateway/llm%2F..%2Fmcp", "/gateway//llm/v1/x", "/gateway/llm/./v1/x", "/gateway/llm\..\mcp"],
+    [
+        "/gateway/llm/../mcp",
+        "/gateway/mcp/../llm/v1/x",
+        "/gateway/%6Cllm/v1/x",
+        "/gateway/llm%2F..%2Fmcp",
+        "/gateway//llm/v1/x",
+        "/gateway/llm/./v1/x",
+        "/gateway/llm\..\mcp",
+    ],
 )
 def test_a_path_that_could_mean_either_door_is_refused_not_guessed(gw: AgentGateway, key: AgentKey, path: str) -> None:
     with AuthFI(gw.issuer) as af:

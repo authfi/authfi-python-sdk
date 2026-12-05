@@ -379,7 +379,9 @@ def test_a_person_acting_token_and_a_resource_token_name_the_step_their_agent_ha
         exchanged = agent.exchange(_person())
         assert step_traceparent(exchanged) == STEP
         assert (
-            step_traceparent(af.agent("agt_steps4", AgentKey.generate(kid="k4")).for_resource(gateway.issuer + "/gateway/mcp"))
+            step_traceparent(
+                af.agent("agt_steps4", AgentKey.generate(kid="k4")).for_resource(gateway.issuer + "/gateway/mcp")
+            )
             is None
         )
 

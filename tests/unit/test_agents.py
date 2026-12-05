@@ -467,7 +467,9 @@ async def test_the_async_agent(platform: AgentPlatform, key: AgentKey, clock: Fa
         assert delegated.subject == Principal("user", "usr_person")
         assert clock.sleeps == [5, 5]
         exchanged = await agent.exchange(person_token(platform))
-        assert (await exchanged.headers("POST", platform.issuer + "/gateway/mcp"))["Authorization"].startswith("Bearer ")
+        assert (await exchanged.headers("POST", platform.issuer + "/gateway/mcp"))["Authorization"].startswith(
+            "Bearer "
+        )
         txn = await agent.transaction_token("refund")
         assert (await agent.authorize_action(txn)).decision == "allow"
         assert (await agent.request_approval("refund")).approval_id == "apr-1"

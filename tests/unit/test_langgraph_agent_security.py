@@ -75,7 +75,10 @@ async def test_the_model_and_the_tools_prove_the_key_on_every_call(
     assert gw.nonce_challenges >= 2  # the mint, and the rotation
     assert gw.refused_proofs == []  # every proof the SDK sent after the challenges was good
     proofs = [p for p in gw.proofs if p["path"] in {"/gateway/mcp", "/gateway/llm/v1/messages"}]
-    assert {p["path"] for p in proofs} == {"/gateway/mcp", "/gateway/llm/v1/messages"}  # the tools and the model are both proved
+    assert {p["path"] for p in proofs} == {
+        "/gateway/mcp",
+        "/gateway/llm/v1/messages",
+    }  # the tools and the model are both proved
     assert len({p["claims"]["jti"] for p in proofs}) == len(proofs)  # no proof is used twice
 
 

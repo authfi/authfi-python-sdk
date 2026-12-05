@@ -148,7 +148,9 @@ def test_a_token_the_platform_left_unbound_is_sent_as_bearer(key: AgentKey) -> N
         client = agent.gateway().http_client()
         assert client.post(gateway.mcp_url, json=rpc("tools/list")).status_code == 200
         assert agent.bound_key() is None
-    assert all(r["headers"]["authorization"].startswith("Bearer ") for r in gateway.requests if r["path"] == "/gateway/mcp")
+    assert all(
+        r["headers"]["authorization"].startswith("Bearer ") for r in gateway.requests if r["path"] == "/gateway/mcp"
+    )
     assert "dpop" not in gateway.requests[-1]["headers"]
 
 

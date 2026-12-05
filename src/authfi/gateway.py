@@ -408,7 +408,7 @@ class _GatewayBase:
         self._calls = IdempotencyLedger()
 
     def model_base_url(self, api: ModelApi) -> str:
-        """The base URL to give a provider SDK: ``<issuer>/gateway/llm`` for Anthropic, ``<issuer>/gateway/llm/v1`` for OpenAI."""
+        """A provider SDK's base URL: ``<issuer>/gateway/llm`` for Anthropic, ``<issuer>/gateway/llm/v1`` for OpenAI."""
         if api == "anthropic":
             return self.llm_url
         if api == "openai":

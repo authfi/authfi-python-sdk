@@ -1,7 +1,7 @@
 """A person's own sign-in from a command line: ``authfi login``, ``authfi token --resource llm``, ``authfi logout``.
 
-Claude Code (and any tool that takes its credential from a helper command) reaches the project's ``/gateway/llm`` door as
-the person, not as an agent. The person signs in once in a browser; after that a helper prints a fresh access token.
+Claude Code (and any tool that takes its credential from a helper command) reaches the project's ``/gateway/llm`` door
+as the person, not as an agent. The person signs in once in a browser; after that a helper prints a fresh access token.
 
 * The client is public and registered once per machine (RFC 7591); its redirect is the loopback address with any
   port (RFC 8252 section 7.3), served by a one-shot listener that exits after the first callback.
@@ -14,8 +14,8 @@ the person, not as an agent. The person signs in once in a browser; after that a
   kept in the config directory that names the token, and the second finds the first one's token in the store instead
   of spending the old one again. A refresh whose outcome is unknown (the answer was lost, the store refused the new
   token) is never repeated with the old token: the old one is dropped and the person signs in again.
-* The issuer and the ``/gateway/llm`` resource come from the project's discovery document (its canonical issuer), not from
-  the host that was typed.
+* The issuer and the ``/gateway/llm`` resource come from the project's discovery document (its canonical issuer), not
+  from the host that was typed.
 
 The protocol is the SDK's own: PKCE, ``state``, ``iss`` and the ID token are checked by :class:`~authfi.signin.WebApp`.
 """
@@ -797,7 +797,9 @@ def login(
             "the server issued no refresh token, so the sign-in could not be kept", code="no_refresh_token"
         )
     if tokens.scope and "llm:invoke" not in tokens.scope:
-        raise LoginError("the server did not grant llm:invoke; ask your administrator for access to the /gateway/llm door")
+        raise LoginError(
+            "the server did not grant llm:invoke; ask your administrator for access to the /gateway/llm door"
+        )
     _check_audience(tokens.access_token, resource_for(issuer))
     key = slot(issuer, config.directory)
     with file_lock(config.directory / LOCK_NAME):
@@ -866,7 +868,8 @@ def _cached(rt: Runtime, issuer: str, min_validity: float) -> str | None:
 #:
 #: These must name this project's ``/gateway/llm`` door.
 BASE_URL_VARIABLES = ("ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OPENAI_API_BASE")
-#: Another provider's endpoint: the request would go to Bedrock, Vertex, Foundry or a cloud gateway, never to ``/gateway/llm``.
+#: Another provider's endpoint: the request would go to Bedrock, Vertex, Foundry or a cloud gateway, never to
+#: ``/gateway/llm``.
 PROVIDER_URL_VARIABLES = (
     "ANTHROPIC_BEDROCK_BASE_URL",
     "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
@@ -1155,7 +1158,9 @@ def check_environment(env: Mapping[str, str], issuer: str, config: Config) -> No
             )
     for name in PROVIDER_URL_VARIABLES:
         if env.get(name, "").strip():
-            raise _refuse(name, "sends the request to another provider's endpoint, not to the /gateway/llm door", "unset it")
+            raise _refuse(
+                name, "sends the request to another provider's endpoint, not to the /gateway/llm door", "unset it"
+            )
     for name in PROVIDER_SWITCHES:
         if env.get(name, "").strip().lower() not in _FALSE:
             raise _refuse(name, "switches the tool to another provider", "unset it")

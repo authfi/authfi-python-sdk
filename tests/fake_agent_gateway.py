@@ -97,7 +97,7 @@ class AgentGateway(FakeGateway):
         #: token -> what the platform issued it as.
         self.issued: dict[str, dict[str, Any]] = {}
         self.proofs: list[dict[str, Any]] = []  # every proof accepted: its claims, alg and path
-        #: Each authenticated call on /gateway/mcp: (path, the run the gateway derives from its token, the scheme it came with).
+        #: Each authenticated call on /gateway/mcp: (path, the run the gateway derives from its token, its scheme).
         self.run_calls: list[tuple[str, str, str]] = []
         self.refused_proofs: list[str] = []  # the kernel reason of each proof refused
         self.nonce_challenges = 0
@@ -305,7 +305,7 @@ class AgentGateway(FakeGateway):
                 return None, unauth
         if info["claims"]["exp"] < time.time():
             return None, unauth
-        # A token is for one door: /gateway/mcp refuses one minted for /gateway/llm and /gateway/llm one minted for /gateway/mcp. A mandate root
+        # A token is for one door: /gateway/mcp refuses one minted for /gateway/llm and the reverse. A mandate root
         # (a task) is the exemption: both doors accept it.
         door = "/gateway/llm" if path == "/gateway/llm" or path.startswith("/gateway/llm/") else "/gateway/mcp"
         if info["kind"] != "task" and info["claims"]["aud"] != self.issuer + door:
@@ -329,7 +329,12 @@ class AgentGateway(FakeGateway):
                 return 401, {}, b'{"error":"invalid_client"}'
             return 200, {}, json.dumps({"auth_req_id": "ciba-1", "expires_in": 300, "interval": 1}).encode()
         run: str | None = None
-        if path == "/gateway/mcp" or path.startswith("/gateway/mcp/") or path == "/gateway/llm" or path.startswith("/gateway/llm/"):
+        if (
+            path == "/gateway/mcp"
+            or path.startswith("/gateway/mcp/")
+            or path == "/gateway/llm"
+            or path.startswith("/gateway/llm/")
+        ):
             info, refusal = self._credential("POST", path, headers)
             if refusal is not None:
                 return refusal
@@ -521,7 +526,10 @@ class AgentGateway(FakeGateway):
         agent = form.get("client_id", "")
         if grant == "client_credentials":
             resource = form.get("resource", "").rstrip("/")
-            if resource.startswith(self.issuer) and resource not in (self.issuer + "/gateway/mcp", self.issuer + "/gateway/llm"):
+            if resource.startswith(self.issuer) and resource not in (
+                self.issuer + "/gateway/mcp",
+                self.issuer + "/gateway/llm",
+            ):
                 return 400, {}, b'{"error":"invalid_target"}'
             token, _ = self._mint("agent", agent, jkt, aud=resource or None)
             kind = "DPoP" if jkt and self.bind else "Bearer"

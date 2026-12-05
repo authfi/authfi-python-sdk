@@ -111,6 +111,8 @@ async def test_inside_a_task_a_call_outside_it_reaches_the_model_with_what_it_ca
     read = json.dumps([r["json"] for r in gw.model_requests()])
     assert "EMDT005" in read and "Use a tool the task allows" in read and "new task" not in read.lower()
     carried = {
-        r["headers"]["authorization"].split(" ", 1)[1] for r in gw.requests if r["path"] in {"/gateway/mcp", "/gateway/llm/v1/messages"}
+        r["headers"]["authorization"].split(" ", 1)[1]
+        for r in gw.requests
+        if r["path"] in {"/gateway/mcp", "/gateway/llm/v1/messages"}
     }
     assert {gw.issued[t]["kind"] for t in carried} == {"task"}

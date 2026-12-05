@@ -109,7 +109,9 @@ def test_an_app_can_mark_a_block_of_work_and_the_mark_goes_with_it_only() -> Non
 def test_only_the_gateways_model_routes_are_read() -> None:
     assert is_model_request(MESSAGES) and is_model_request(CHAT) and is_model_request(RESPONSES)
     assert (
-        not is_model_request("/gateway/mcp") and not is_model_request("/gateway/llm/v1/models") and not is_model_request("/v1/messages")
+        not is_model_request("/gateway/mcp")
+        and not is_model_request("/gateway/llm/v1/models")
+        and not is_model_request("/v1/messages")
     )
 
 

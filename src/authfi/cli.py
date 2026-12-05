@@ -10,7 +10,8 @@
     authfi login --issuer URL [--no-browser] [--reregister]
         signs a person in once, in a browser, for the project's /gateway/llm door (needs authfi[login])
     authfi token --resource llm [--issuer URL]
-        a fresh person access token for /gateway/llm, one line (Claude Code's apiKeyHelper, run as ``python -I -m authfi``;
+        a fresh person access token for /gateway/llm, one line (Claude Code's apiKeyHelper, run as
+        ``python -I -m authfi``;
         refuses to start otherwise: ``authfi login`` prints the exact command); bare ``token`` is the agent's
     authfi logout [--issuer URL] [--forget-allow]
         revokes the person's refresh token and deletes what is stored

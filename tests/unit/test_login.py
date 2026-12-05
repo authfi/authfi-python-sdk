@@ -1165,9 +1165,13 @@ def test_the_issuer_and_the_resource_come_from_discovery_not_from_the_typed_host
     token = _login.access_token(runtime(platform, vault, config_dir), ISSUER)
     assert token and platform.requests == []
     # the tool's base URL must name the issuer the token is for, not the alias that was typed
-    _login.access_token(runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": CUSTOM + "/gateway/llm"}), ISSUER)
+    _login.access_token(
+        runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": CUSTOM + "/gateway/llm"}), ISSUER
+    )
     with pytest.raises(LoginError) as refused:
-        _login.access_token(runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": ISSUER + "/gateway/llm"}), ISSUER)
+        _login.access_token(
+            runtime(platform, vault, config_dir, env={"ANTHROPIC_BASE_URL": ISSUER + "/gateway/llm"}), ISSUER
+        )
     assert refused.value.code == "environment_refused"
     assert _login.logout(runtime(platform, vault, config_dir), ISSUER) == 0
     assert vault.values == {} and server.revoked
@@ -1575,7 +1579,12 @@ def test_logout_can_forget_what_login_allowed(
 def test_allow_env_takes_only_the_names_the_guard_can_allow(
     platform: Platform, server: FakeAS, vault: MemoryVault, config_dir: Path
 ) -> None:
-    for bad in ("HTTPS_PROXY=http://x", "ANTHROPIC_BASE_URL=https://evil.example/gateway/llm", "NODE_EXTRA_CA_CERTS=", "x"):
+    for bad in (
+        "HTTPS_PROXY=http://x",
+        "ANTHROPIC_BASE_URL=https://evil.example/gateway/llm",
+        "NODE_EXTRA_CA_CERTS=",
+        "x",
+    ):
         with pytest.raises(LoginError) as caught:
             _login.login(runtime(platform, vault, config_dir), ISSUER, allow_env=[bad])
         assert caught.value.code == "bad_allow"

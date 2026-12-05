@@ -231,7 +231,9 @@ def test_a_real_agent_token_never_reaches_the_collector() -> None:
     try:
         platform = AgentPlatform(issuer=collector.origin)
         with authfi.AuthFI(platform.issuer, http_client=platform.client()) as af:
-            m2m = af.client_credentials("app", authfi.Secret("hunter2-secret"), resource=platform.issuer + "/gateway/mcp")
+            m2m = af.client_credentials(
+                "app", authfi.Secret("hunter2-secret"), resource=platform.issuer + "/gateway/mcp"
+            )
             platform.route(
                 "POST",
                 "/oauth/token",
