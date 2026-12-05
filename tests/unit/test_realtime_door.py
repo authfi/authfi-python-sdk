@@ -99,6 +99,7 @@ def test_a_bound_token_connects_with_a_proof_for_the_door(door: FakeDoor, key: A
     scheme, _, sent = received["authorization"].partition(" ")
     assert scheme == "DPoP"
     claims = _proof_claims(received["dpop"], sent)
+    assert jwt.decode(sent, options={"verify_signature": False})["aud"] == gateway.issuer + "/gateway/llm"
     assert claims["htm"] == "GET"
     assert claims["htu"] == gateway.issuer + PATH  # no query, no fragment
     assert claims["ath"] == base64.urlsafe_b64encode(hashlib.sha256(sent.encode()).digest()).rstrip(b"=").decode()
@@ -125,6 +126,8 @@ def test_an_unbound_token_stays_bearer_with_no_proof(door: FakeDoor, key: AgentK
     _, received = door.requests[0]
     assert received["authorization"].startswith("Bearer ")
     assert "dpop" not in received
+    token = received["authorization"].partition(" ")[2]
+    assert jwt.decode(token, options={"verify_signature": False})["aud"] == gateway.issuer + "/gateway/llm"
 
 
 def test_a_bearer_token_asked_for_with_dpop_off_sends_no_proof(door: FakeDoor, key: AgentKey) -> None:
@@ -143,3 +146,19 @@ async def test_the_asyncio_gateway_signs_the_same_proof(door: FakeDoor, key: Age
     _, received = door.requests[0]
     claims = _proof_claims(received["dpop"], received["authorization"].partition(" ")[2])
     assert claims["htm"] == "GET" and claims["htu"] == gateway.issuer + PATH
+
+
+def test_a_credential_that_is_not_the_agents_own_cannot_open_the_door() -> None:
+    from authfi import Gateway, NotSupportedError, TokenSource
+
+    class Held(TokenSource):
+        @property
+        def send_to(self) -> tuple[str, ...]:
+            return ()
+
+        def token(self, *, force: bool = False) -> str:
+            return "held"
+
+    with AgentGateway() as gateway, AuthFI(gateway.issuer) as af:
+        with pytest.raises(NotSupportedError):
+            Gateway(af, Held()).realtime_headers()
