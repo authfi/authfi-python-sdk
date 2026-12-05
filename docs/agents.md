@@ -81,6 +81,21 @@ the key, and a replayed proof is refused.
   `apiKeyHelper` or `otelHeadersHelper`. `agent.headers(method, url)` carries a proof good for one request, so make one per request.
 - The approval status read and the action gate take the agent's token as Bearer, as those routes do.
 
+### The Realtime door
+
+The Realtime door is a WebSocket, opened with one `GET`. Your WebSocket client opens it; the gateway client gives
+it the headers for that upgrade:
+
+```python
+gateway = agent.gateway()
+async with websockets.connect(gateway.realtime_url, additional_headers=gateway.realtime_headers()) as ws:
+    ...
+```
+
+A token bound to the process's key goes as `Authorization: DPoP <token>` with a new `DPoP` proof for that `GET`
+(the async gateway's `realtime_headers()` is awaited). A token the platform left unbound goes as Bearer, with no
+proof. A proof is good once, so ask for the headers on every connect.
+
 ### From the environment
 
 | Variable | What it is |
