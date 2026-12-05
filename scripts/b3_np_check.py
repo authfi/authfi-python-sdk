@@ -19,7 +19,8 @@ Each refusal is paired with a control that is admitted, so a refusal is the rule
             token endpoint asked and the SDK answered, so use that on the rerun
 
 Every refusal leg records why it was refused (the ``error`` of the response). The proof of htu, htm and ath carries
-the nonce ``/gateway/mcp`` asked for and is made again after a challenge, so only the broken property can refuse it: a leg
+the nonce ``/gateway/mcp`` asked for and is made again after a challenge, so only the broken
+property can refuse it: a leg
 fails when its refusal is a nonce challenge.
 
 It prints no token, key or proof. It refuses a host that is not an https ``probe-*.np.authfi.io`` project and never
@@ -126,7 +127,8 @@ def check(issuer: str, agent_id: str, key_file: str, kid: str, *, expect_nonce: 
                 return http.post(mcp, json=JSON_RPC, headers={"Content-Type": "application/json", **headers})
 
             def proof(method: str = "POST", url: str = mcp, tok: str = token) -> str:
-                # A proof for the wrong URL still carries the nonce /gateway/mcp asked for: only the broken property refuses it.
+                # A proof for the wrong URL still carries the nonce /gateway/mcp asked for: only
+                # the broken property refuses it.
                 return key.proof(method, url, now=time.time(), access_token=tok, nonce=_dpop.nonces.get(mcp))
 
             def dpop(proof_value: str | None) -> dict[str, str]:
