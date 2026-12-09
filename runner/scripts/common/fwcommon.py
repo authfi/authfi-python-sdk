@@ -46,7 +46,7 @@ def require_np(url: str) -> str:
 
 
 def mcp_url(iss: str | None = None) -> str:
-    return (iss or issuer()) + "/mcp"
+    return (iss or issuer()) + "/gateway/mcp"
 
 
 _SECRET = re.compile(
