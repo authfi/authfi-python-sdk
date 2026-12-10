@@ -242,3 +242,49 @@ async def test_reasoning_with_capture_on_is_the_content_attribute_only(fake: Fak
     assert len(carriers) == 1
     assert carriers[0]["gen_ai.reasoning.summary"] == "I weighed the refund policy first."
     assert not [k for k, v in carriers[0].items() if k.startswith("authfi.step.") and "refund policy" in str(v)]
+
+
+def memory_provider() -> tuple[Any, Any]:
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    memory = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(memory))
+    trace.set_tracer_provider(provider)
+    return provider, memory
+
+
+async def test_a_callback_that_raises_is_recorded_as_blocked_and_still_raises() -> None:
+    from authfi.adk import _watched  # pyright: ignore[reportPrivateUsage]
+
+    _, memory = memory_provider()
+
+    def explode(*args: Any) -> None:
+        raise RuntimeError(SECRET)
+
+    wrapped = _watched(explode, "callback", "blocked")
+    with pytest.raises(RuntimeError):
+        await wrapped()
+
+    (span,) = memory.get_finished_spans()
+    assert dict(span.attributes or {})["authfi.step.outcome"] == "blocked"
+    assert SECRET not in json.dumps(dict(span.attributes or {}))
+
+
+@pytest.mark.parametrize("capture", [False, True])
+async def test_the_plugin_makes_a_reasoning_step_only_when_it_is_told_to_capture(capture: bool) -> None:
+    from authfi.adk import AuthFIStepsPlugin
+
+    _, memory = memory_provider()
+    event = Event(
+        author="a", content=types.Content(role="model", parts=[types.Part(text="weighed the policy", thought=True)])
+    )
+
+    await AuthFIStepsPlugin(capture_content=capture).on_event_callback(invocation_context=None, event=event)
+
+    spans = memory.get_finished_spans()
+    assert len(spans) == (1 if capture else 0)
+    assert all(dict(s.attributes or {}).get("gen_ai.reasoning.summary") == "weighed the policy" for s in spans)

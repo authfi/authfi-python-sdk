@@ -17,10 +17,10 @@ a crew name. These attributes say it outright, so the console does not guess fro
 ``authfi.retry.attempt``  2 for the first retry of a failed model or tool call, 3 for the next; absent on a first try
 ========================  =====================================================================================
 
-Everything here is a name or a count. A label is cut to a short run of letters, digits and ``_ . , : / @ + ( ) -``, so
-a prompt, an argument or a state value cannot ride in one by being passed as a name. The reasoning a model gave is
-not one of these: it is :data:`REASONING`, a content attribute, which leaves the process only when content capture
-is on and is sealed by AuthFI, never stored as an attribute.
+Everything here is a name or a count. A label is cut to a short run of letters, digits and ``_ . , : / @ + ( ) -``,
+so it is a name and not a place for text; nothing reads a prompt, an argument, a state value or a return value.
+The reasoning a model gave is not one of these: it is :data:`REASONING`, a content attribute, which leaves the
+process only when content capture is on and is sealed by AuthFI, never stored as an attribute.
 
 :func:`clean` is the contract applied to a span's attributes; the exporter runs every span through it, so what
 reaches AuthFI is inside the allow-list whatever an adapter or the application set.

@@ -168,3 +168,26 @@ async def test_a_retried_node_marks_each_retry(fake: FakeGateway, langgraph: Lan
     attempts = sorted(a.get("authfi.retry.attempt", 1) for a in named(spans, "flaky"))
     assert attempts == [1, 2, 3]
     assert SECRET not in json.dumps(spans)
+
+
+async def test_a_choice_between_nodes_is_not_a_fan_out(fake: FakeGateway, langgraph: LangGraphIntegration) -> None:
+    def triage(state: State) -> State:
+        return {}
+
+    def pick(state: State) -> str:
+        return "orders"
+
+    builder = StateGraph(State)
+    for name in ("triage", "orders", "billing"):
+        builder.add_node(name, triage)
+    builder.add_edge(START, "triage")
+    builder.add_conditional_edges("triage", pick, {"orders": "orders", "billing": "billing"})
+    builder.add_edge("orders", END)
+    builder.add_edge("billing", END)
+    graph = langgraph.mark_steps(builder.compile(name="choosing"))
+
+    spans = await exported(fake, langgraph, lambda: graph.ainvoke({"note": ""}))
+
+    assert [
+        s["authfi.step.group"] for s in [*named(spans, "orders"), *named(spans, "billing")] if "authfi.step.group" in s
+    ] == []

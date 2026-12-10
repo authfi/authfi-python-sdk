@@ -16,8 +16,9 @@ below is a name or a count. A prompt, an answer, a tool argument or a state valu
 | `authfi.loop.max` | the most rounds the loop may run, when it has a limit | 1 to 1000 |
 | `authfi.retry.attempt` | 2 on the first retry of a failed call, 3 on the next; absent on a first try | 2 to 100 |
 
-A label is cut to letters, digits and `_ . , : / @ + ( ) -`; anything else becomes `_`. AuthFI's intake keeps only these
-attributes in this vocabulary and drops the rest.
+A label is cut to its limit and to letters, digits and `_ . , : / @ + ( ) -`; anything else becomes `_`. Names are the
+names you gave your agents, tools and callbacks: do not put text from a prompt or a user in one. AuthFI's intake keeps only
+these attributes in this vocabulary and drops the rest.
 
 ## By framework
 
@@ -56,4 +57,8 @@ adk.export_steps(capture_content=True)      # the same switch on every framework
 and AuthFI keeps it only if the project's capture policy seals it. It travels as `gen_ai.reasoning.summary`, a content
 attribute (at most 2000 characters): AuthFI's intake must route it to the sealed capture and never store it as a span
 attribute. With `capture_content=False` (the default) the exporter removes it before sending, and no step is made for it.
-Today ADK (thought parts) and the OpenAI Agents SDK (reasoning summaries in a response) supply reasoning.
+Today ADK (thought parts) and the OpenAI Agents SDK (reasoning summaries in a response) supply reasoning. The ADK plugin
+takes its own `capture_content` (`adk.steps_plugin(capture_content=True)`): with the exporter's switch off the step it makes
+is sent without the text.
+
+A workflow agent nested inside a `LoopAgent` carries no round of its own; the agents under it do.

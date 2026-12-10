@@ -127,17 +127,20 @@ async def test_a_guardrail_step_says_whether_it_blocked(
     )
     fake.model_script += [[{"type": "text", "text": "ok"}], [{"type": "text", "text": "ok"}]]
 
-    async def run() -> None:
+    async def passes() -> None:
         await Runner.run(guarded, "hello", run_config=integration.run_config())
+
+    async def trips() -> None:
         with pytest.raises(InputGuardrailTripwireTriggered):
             await Runner.run(guarded, "a refund please", run_config=integration.run_config())
 
-    spans = await sent(fake, integration, run)
+    first = await sent(fake, integration, passes)
+    both = await sent(fake, integration, trips)
 
-    outcomes = sorted(a["authfi.step.outcome"] for a in by_prefix(spans, "guardrail "))
-    assert outcomes == ["blocked", "passed"]
-    assert {a["authfi.step.kind"] for a in by_prefix(spans, "guardrail ")} == {"guardrail"}
-    assert SECRET not in json.dumps(spans)
+    assert [a["authfi.step.outcome"] for a in by_prefix(first, "guardrail ")] == ["passed"]
+    assert [a["authfi.step.outcome"] for a in by_prefix(both[len(first) :], "guardrail ")] == ["blocked"]
+    assert {a["authfi.step.kind"] for a in by_prefix(both, "guardrail ")} == {"guardrail"}
+    assert SECRET not in json.dumps(both)
 
 
 def response_with_reasoning(text: str) -> Any:

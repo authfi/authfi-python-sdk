@@ -223,3 +223,75 @@ def test_the_exporter_holds_every_span_to_the_contract_and_drops_reasoning_unles
     assert off == {"authfi.step.kind": "agent", "authfi.step.name": "triage"}
     assert on["gen_ai.reasoning.summary"] == "weighed the policy"
     assert "authfi.step.free_text" not in on
+
+
+def test_a_state_step_lists_each_key_once_and_a_reasoning_step_is_capped() -> None:
+    assert _steps.attributes("state", None, keys=["cart", "cart", "plan"])["authfi.step.keys"] == "cart,plan"
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.util._once import Once
+
+    memory = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(memory))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(trace, "_TRACER_PROVIDER", None)
+        patch.setattr(trace, "_TRACER_PROVIDER_SET_ONCE", Once())
+        trace.set_tracer_provider(provider)
+        _steps.emit("llm", "reasoning", reasoning="r" * 5000)
+
+    (span,) = memory.get_finished_spans()
+    assert len(dict(span.attributes or {})[_steps.REASONING]) == _steps.REASONING_LIMIT
+
+
+def test_a_loop_member_that_failed_in_one_round_is_not_a_retry_in_the_next() -> None:
+    from opentelemetry.trace import Status, StatusCode
+
+    _steps.tracker.__init__()  # type: ignore[misc]
+    _steps.forget_structure()
+    _steps.register_structure("invoke_agent draft", _steps.Structure(group="refine", loop=True, max=3, name="draft"))
+    provider, memory = _processor_run()
+    tracer = provider.get_tracer("t")
+    with tracer.start_as_current_span("invoke_agent refine"):
+        for _ in range(2):
+            with tracer.start_as_current_span("invoke_agent draft") as draft:
+                draft.set_status(Status(StatusCode.ERROR))
+
+    drafts = [dict(s.attributes or {}) for s in memory.get_finished_spans() if s.name == "invoke_agent draft"]
+    assert [d["authfi.loop.round"] for d in drafts] == [1, 2]
+    assert not [d for d in drafts if "authfi.retry.attempt" in d]
+    _steps.forget_structure()
+
+
+class _Inner:
+    def __init__(self) -> None:
+        self.sent: list[Any] = []
+
+    def export(self, spans: Any) -> Any:
+        self.sent.extend(spans)
+        return 0
+
+
+def test_what_the_exporter_sends_is_inside_the_contract() -> None:
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
+    from authfi.otel import AuthFISpanExporter
+
+    exporter = AuthFISpanExporter(object(), endpoint="http://127.0.0.1:9/gateway/otlp/v1/traces")  # type: ignore[arg-type]
+    inner = _Inner()
+    exporter._inner = inner  # type: ignore[assignment]  # pyright: ignore[reportPrivateUsage]
+    span = _span(
+        {
+            "authfi.step.kind": "tool",
+            "authfi.step.free_text": SECRET,
+            "authfi.loop.round": 9999,
+            "gen_ai.reasoning.summary": SECRET,
+        }
+    )
+
+    exporter.export([span])
+
+    (sent,) = inner.sent
+    assert dict(sent.attributes) == {"authfi.step.kind": "tool"}
