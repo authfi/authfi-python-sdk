@@ -1,7 +1,7 @@
 # The checks every pull request runs. Self-contained (no reusable workflow from a private repo), with
-# no secrets, every action pinned by commit. The runner is ubuntu-latest unless the repository
-# variable SDK_RUNNER names another: this public repo should not run outside code on runners inside
-# our network (see the SDK design, section 7).
+# no secrets, every action pinned by commit. Every job runs on the self-hosted runner the repository variable
+# SDK_RUNNER names, never on a GitHub-hosted one: with SDK_RUNNER unset a job has no runner and the run fails
+# instead of falling back to ubuntu-latest.
 name: Pipeline
 
 on:
@@ -25,7 +25,7 @@ jobs:
   # The linters and both type checkers run on every supported Python: a typing change between versions
   # is a real difference in what users see.
   lint:
-    runs-on: ${{ vars.SDK_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SDK_RUNNER }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,7 +44,7 @@ jobs:
       - run: uv run pyright
 
   test:
-    runs-on: ${{ vars.SDK_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SDK_RUNNER }}
     strategy:
       fail-fast: false
       matrix:
@@ -82,7 +82,7 @@ jobs:
   # Each adapter against the lowest version of its framework its extra allows and the newest within the
   # range. A locked install tests only one version, so a lower bound is otherwise never installed.
   adapters:
-    runs-on: ${{ vars.SDK_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SDK_RUNNER }}
     strategy:
       fail-fast: false
       matrix:
@@ -116,7 +116,7 @@ jobs:
   # CrewAI pins anthropic and openai below what the dev group and the other extras need, so it cannot be
   # installed with the linters: it is linted, type-checked and measured here, in its own environment.
   crewai:
-    runs-on: ${{ vars.SDK_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SDK_RUNNER }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -133,7 +133,7 @@ jobs:
       - run: .venv/bin/coverage report --include="*/authfi/crewai.py,*/authfi/_holds.py" --fail-under=85
 
   build:
-    runs-on: ${{ vars.SDK_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SDK_RUNNER }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -149,7 +149,7 @@ jobs:
   ci:
     if: always()
     needs: [lint, test, windows, adapters, crewai, build]
-    runs-on: ${{ vars.SDK_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SDK_RUNNER }}
     steps:
       - run: |
           if [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = "true" ]; then
