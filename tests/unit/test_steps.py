@@ -84,7 +84,7 @@ def test_attributes_build_a_summary_from_names_only() -> None:
 def test_a_value_passed_as_a_name_cannot_carry_markup_or_secrets_further_than_a_short_label() -> None:
     attrs = _steps.attributes("callback", "audit\n" + SECRET * 5, outcome="passed")
 
-    assert len(attrs["authfi.step.name"]) <= 80 and "\n" not in json.dumps(attrs).replace("\\n", "")
+    assert len(str(attrs["authfi.step.name"])) <= 80 and "\n" not in json.dumps(attrs).replace("\\n", "")
     assert attrs["authfi.step.outcome"] == "passed"
 
 
@@ -244,7 +244,7 @@ def test_a_state_step_lists_each_key_once_and_a_reasoning_step_is_capped() -> No
         _steps.emit("llm", "reasoning", reasoning="r" * 5000)
 
     (span,) = memory.get_finished_spans()
-    assert len(dict(span.attributes or {})[_steps.REASONING]) == _steps.REASONING_LIMIT
+    assert len(str(dict(span.attributes or {})[_steps.REASONING])) == _steps.REASONING_LIMIT
 
 
 def test_a_loop_member_that_failed_in_one_round_is_not_a_retry_in_the_next() -> None:

@@ -13,7 +13,7 @@ pytest.importorskip("langgraph")
 pytest.importorskip("opentelemetry.sdk")
 pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
 
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import END, START, StateGraph  # pyright: ignore[reportMissingTypeStubs]
 from langgraph.types import RetryPolicy
 
 from authfi import AgentKey, AsyncAuthFI, _steps
@@ -86,7 +86,7 @@ def fan_out_graph() -> Any:
     def join(state: State) -> State:
         return {}
 
-    builder = StateGraph(State)
+    builder: Any = StateGraph(State)
     for name, fn in (("triage", start), ("orders", branch_a), ("billing", branch_b), ("reply", join)):
         builder.add_node(name, fn)
     builder.add_edge(START, "triage")
@@ -157,7 +157,7 @@ async def test_a_retried_node_marks_each_retry(fake: FakeGateway, langgraph: Lan
             raise ConnectionError("the orders service did not answer: " + SECRET)
         return {}
 
-    builder = StateGraph(State)
+    builder: Any = StateGraph(State)
     builder.add_node("flaky", flaky, retry_policy=RetryPolicy(initial_interval=0.01, max_attempts=3, jitter=False))
     builder.add_edge(START, "flaky")
     builder.add_edge("flaky", END)
@@ -177,7 +177,7 @@ async def test_a_choice_between_nodes_is_not_a_fan_out(fake: FakeGateway, langgr
     def pick(state: State) -> str:
         return "orders"
 
-    builder = StateGraph(State)
+    builder: Any = StateGraph(State)
     for name in ("triage", "orders", "billing"):
         builder.add_node(name, triage)
     builder.add_edge(START, "triage")

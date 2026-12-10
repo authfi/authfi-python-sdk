@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -33,7 +34,7 @@ def export(*spans: tuple[str, dict[str, str | int]]) -> bytes:
 def rewritten(names: AgentNames, *spans: tuple[str, dict[str, str | int]]) -> list[dict[str, object]]:
     request = ExportTraceServiceRequest()
     request.ParseFromString(names.rewrite(export(*spans)))
-    out: list[dict[str, object]] = []
+    out: list[dict[str, Any]] = []
     for resource in request.resource_spans:
         for scope in resource.scope_spans:
             for span in scope.spans:

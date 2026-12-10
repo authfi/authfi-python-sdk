@@ -282,9 +282,10 @@ def _reasoning_of(data: object) -> str | None:
     """The reasoning summary of a model response, read only when content is captured."""
     response = getattr(data, "response", None)
     parts: list[str] = []
-    for item in getattr(response, "output", None) or []:
+    for item in cast("list[Any]", getattr(response, "output", None) or []):
         if getattr(item, "type", None) == "reasoning":
-            parts.extend(str(t) for t in (getattr(summary, "text", None) for summary in item.summary or []) if t)
+            summaries = cast("list[Any]", item.summary or [])
+            parts.extend(str(t) for t in (getattr(summary, "text", None) for summary in summaries) if t)
     return " ".join(parts) or None
 
 

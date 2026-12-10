@@ -5,9 +5,10 @@ Real ADK workflow agents run under ADK's own runner, and what is checked is what
 
 from __future__ import annotations
 
+# pyright: reportDeprecated=false
 import asyncio
 import json
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from typing import Any
 
 import pytest
@@ -38,7 +39,7 @@ class Leaf(BaseAgent):
     thought: str = ""
     runs: int = 0
 
-    async def _run_async_impl(self, ctx: Any) -> AsyncIterator[Event]:
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
         self.runs += 1
         if self.thought:
             yield Event(
@@ -210,9 +211,11 @@ async def test_a_model_or_tool_callback_is_a_guardrail_and_its_outcome_is_record
     agent = LlmAgent(name="g", model="gemini-2.0-flash", before_model_callback=screen, before_tool_callback=block)
     adk.mark_steps(agent)
     assert agent.before_model_callback is not None
-    await agent.before_model_callback(callback_context=None, llm_request=None)  # type: ignore[operator]
+    before_model: Any = agent.before_model_callback
+    await before_model(callback_context=None, llm_request=None)
     assert agent.before_tool_callback is not None
-    await agent.before_tool_callback(tool=None, args={"q": SECRET}, tool_context=None)  # type: ignore[operator]
+    before_tool: Any = agent.before_tool_callback
+    await before_tool(tool=None, args={"q": SECRET}, tool_context=None)
 
     got = {s.attributes["authfi.step.name"]: dict(s.attributes) for s in memory.get_finished_spans() if s.attributes}
     assert (got["screen"]["authfi.step.kind"], got["screen"]["authfi.step.outcome"]) == ("guardrail", "passed")

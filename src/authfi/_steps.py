@@ -33,7 +33,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 __all__ = [
     "ALLOWED",
@@ -125,7 +125,7 @@ def _keys(value: object) -> str | None:
     if isinstance(value, str):
         names: list[object] = list(value.split(","))
     elif isinstance(value, list | tuple | set | frozenset):
-        names = list(value)  # type: ignore[arg-type]
+        names = list(cast("Iterable[object]", value))
     else:
         return None
     kept: list[str] = []
@@ -273,7 +273,7 @@ def stamp(span: Any) -> None:
     For a framework that sets those attributes after the span starts. Never overrides an attribute already set, and a
     span that is framework plumbing (no kind to say) is left as it is.
     """
-    current = span.attributes or {}
+    current: Mapping[str, Any] = span.attributes or {}
     kind = baseline_kind(current, "")
     if kind is None:
         return

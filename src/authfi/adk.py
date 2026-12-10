@@ -31,6 +31,8 @@
 
 from __future__ import annotations
 
+# ADK deprecates its workflow agents for Workflow, which cannot yet be a sub-agent; marking them is the point here.
+# pyright: reportDeprecated=false
 import functools
 import inspect
 import os
@@ -200,7 +202,7 @@ def mark_steps(root: BaseAgent, *, callbacks: bool = True) -> BaseAgent:
         for field, (kind, returned) in _CALLBACKS.items() if callbacks else ():
             current = getattr(agent, field, None)
             if current:
-                setattr(agent, field, _each(current, lambda c, k=kind, r=returned: _watched(c, k, r)))
+                setattr(agent, field, _each(current, functools.partial(_watched, kind=kind, returned=returned)))
     return root
 
 

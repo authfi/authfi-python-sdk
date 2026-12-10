@@ -19,7 +19,7 @@ pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
 from crewai import Agent, Crew, Process, Task
 
 from authfi import AgentKey, AsyncAuthFI
-from authfi.crewai import AuthFIStepsListener, CrewAIIntegration, _agent_step, _crew_step
+from authfi.crewai import AuthFIStepsListener, CrewAIIntegration, _crew_step
 from tests.fake_gateway import ALLOWED, FakeGateway
 
 AGENT = "agt_crew_steps"
@@ -110,4 +110,3 @@ def test_a_tool_step_names_the_tool() -> None:
     _, attrs = _tool_step(SimpleNamespace(tool_name=ALLOWED))
 
     assert (attrs["authfi.step.kind"], attrs["authfi.step.summary"]) == ("tool", f"Called {ALLOWED}")
-    assert _agent_step  # the agent step is exercised by the runs above
