@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   live:
-    runs-on: ${{ vars.SDK_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SDK_RUNNER }}
     environment: platform-beta
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
