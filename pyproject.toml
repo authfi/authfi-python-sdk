@@ -198,7 +198,7 @@ strict = true
 python_version = "3.11"
 files = ["src/authfi", "tests", "scripts", "examples"]
 # CrewAI cannot be installed beside the type checkers (see [tool.uv] conflicts): the crewai job checks these.
-exclude = ["src/authfi/crewai[.]py", "tests/unit/test_crewai[.]py"]
+exclude = ["src/authfi/crewai[.]py", "tests/unit/test_crewai[.]py", "tests/unit/test_steps_crewai[.]py"]
 # Lets the numpy override below apply to numpy's stub files too.
 follow_imports_for_stubs = true
 warn_unreachable = true
@@ -229,7 +229,7 @@ follow_imports = "skip"
 
 [tool.pyright]
 include = ["src/authfi", "tests", "scripts", "examples"]
-exclude = ["**/crewai.py", "**/test_crewai.py"]
+exclude = ["**/crewai.py", "**/test_crewai.py", "**/test_steps_crewai.py"]
 # Lets the numpy override below apply to numpy's stub files too.
 follow_imports_for_stubs = true
 pythonVersion = "3.11"

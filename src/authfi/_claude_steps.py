@@ -25,6 +25,7 @@ import zlib
 from collections import OrderedDict
 from typing import Any
 
+from authfi import _steps
 from authfi._model_proxy import TraceRefused
 
 __all__ = ["DEFAULT_MAIN_NAME", "MAX_BODY", "MAX_DEPTH", "AgentNames", "available"]
@@ -46,6 +47,38 @@ MAX_OUTPUT = 20 * 1024 * 1024
 MAX_SPANS = 4096
 MAX_FIELDS = 262_144
 MAX_DEPTH = 32
+
+
+#: Claude Code's span names and the step each is. ``claude_code.tool.execution`` is the tool's own plumbing.
+_STEP_KINDS = {
+    "claude_code.interaction": "agent",
+    "claude_code.llm_request": "llm",
+    "claude_code.tool": "tool",
+    "claude_code.tool.blocked_on_user": "guardrail",
+    "claude_code.hook": "callback",
+}
+#: The attribute of a span that names its step, in the order tried.
+_STEP_NAMES = {
+    "agent": ("gen_ai.agent.name",),
+    "llm": ("gen_ai.request.model", "model"),
+    "tool": ("gen_ai.tool.name", "tool_name"),
+    "guardrail": ("gen_ai.tool.name", "tool_name"),
+    "callback": ("hook_name", "hook_event"),
+}
+
+
+def _step_attributes(name: str, strings: dict[str, str], attempt: int | None, agent: str | None) -> dict[str, Any]:
+    """The step attributes of a Claude Code span, from its name and the names it carries; never anything it said."""
+    kind = _STEP_KINDS.get(name)
+    if kind is None:
+        return {}
+    given = agent if kind == "agent" else None
+    for key in _STEP_NAMES[kind]:
+        given = given or strings.get(key)
+    found: dict[str, Any] = dict(_steps.attributes(kind, given))
+    if attempt is not None and attempt >= 2:
+        found.update(_steps.clean({_steps.ATTEMPT: attempt}))
+    return found
 
 
 def available() -> bool:
@@ -229,22 +262,37 @@ class AgentNames:
             for scope in resource.scope_spans:
                 for span in scope.spans:
                     keys = {kv.key for kv in span.attributes}
-                    if "gen_ai.agent.name" in keys:  # whatever its type: it is theirs
-                        continue
                     seen = {
                         kv.key: kv.value.string_value for kv in span.attributes if kv.value.HasField("string_value")
                     }
-                    sub_agent = self._sub_agent_of(seen)
-                    if sub_agent is None:
-                        span.attributes.append(
-                            KeyValue(key="gen_ai.agent.name", value=AnyValue(string_value=self.main))
-                        )
-                        continue
-                    span.attributes.append(
-                        KeyValue(key="gen_ai.agent.name", value=AnyValue(string_value=self.name_of(sub_agent)))
+                    attempt = next(
+                        (
+                            kv.value.int_value
+                            for kv in span.attributes
+                            if kv.key == "attempt" and kv.value.HasField("int_value")
+                        ),
+                        None,
                     )
-                    if "gen_ai.agent.id" not in keys:
-                        span.attributes.append(KeyValue(key="gen_ai.agent.id", value=AnyValue(string_value=sub_agent)))
+                    agent = seen.get("gen_ai.agent.name")
+                    if "gen_ai.agent.name" not in keys:  # whatever its type, an agent name that is there is theirs
+                        sub_agent = self._sub_agent_of(seen)
+                        agent = self.main if sub_agent is None else self.name_of(sub_agent)
+                        span.attributes.append(KeyValue(key="gen_ai.agent.name", value=AnyValue(string_value=agent)))
+                        if sub_agent is not None and "gen_ai.agent.id" not in keys:
+                            span.attributes.append(
+                                KeyValue(key="gen_ai.agent.id", value=AnyValue(string_value=sub_agent))
+                            )
+                    for key, value in _step_attributes(span.name, seen, attempt, agent).items():
+                        if key in keys:
+                            continue
+                        span.attributes.append(
+                            KeyValue(
+                                key=key,
+                                value=AnyValue(int_value=value)
+                                if isinstance(value, int)
+                                else AnyValue(string_value=value),
+                            )
+                        )
         out = bytes(request.SerializeToString())
         if len(out) > MAX_OUTPUT:
             raise TraceRefused(413, "output-too-large", "the export is too large once its spans are named")

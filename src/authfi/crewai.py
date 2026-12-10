@@ -88,6 +88,7 @@ try:
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
     raise ImportError("authfi.crewai needs CrewAI with MCP: pip install 'authfi[crewai]'") from exc
 
+from authfi import _steps
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for
 from authfi._holds import Decided, Held, HeldCalls, guard, text_of, wait_for_decision
 from authfi.errors import ConfigurationError, GatewayTokenRefused
@@ -515,21 +516,49 @@ def _op(name: str) -> dict[str, str | int]:
     return {"gen_ai.operation.name": name}
 
 
+def _crew_of(event: Any) -> str | None:
+    return cast("str | None", getattr(event, "crew_name", None))
+
+
 def _crew_step(event: Any) -> tuple[str, dict[str, str | int]]:
-    return f"workflow {getattr(event, 'crew_name', None) or 'crew'}", _op("invoke_workflow")
+    """The crew: its process says what it is.
+
+    A sequential crew is a ``sequential`` step; a hierarchical one is run by a manager agent, so it is an ``agent`` step
+    that says so.
+    """
+    crew = _crew_of(event) or "crew"
+    process = getattr(getattr(getattr(event, "crew", None), "process", None), "value", None)
+    if process == "hierarchical":
+        steps = _steps.attributes("agent", crew, group=crew, summary=f"Ran crew {crew} under a manager agent")
+    else:
+        steps = _steps.attributes("sequential", crew, group=crew)
+    return f"workflow {crew}", {**_op("invoke_workflow"), **steps}
 
 
 def _agent_step(event: Any) -> tuple[str, dict[str, str | int]]:
+    """An agent working a task: in the crew's group, or in a ``parallel:<crew>`` group when its task is asynchronous."""
     role = event.agent_role or "agent"
-    return f"invoke_agent {role}", {**_op("invoke_agent"), "gen_ai.agent.name": role}
+    crew = getattr(getattr(event, "agent", None), "crew", None)
+    crew_name = cast("str | None", getattr(crew, "name", None)) or "crew"
+    parallel = bool(getattr(getattr(event, "task", None), "async_execution", False))
+    group = f"parallel:{crew_name}" if parallel else crew_name
+    return f"invoke_agent {role}", {
+        **_op("invoke_agent"),
+        "gen_ai.agent.name": role,
+        **_steps.attributes("agent", role, group=group),
+    }
 
 
 def _chat_step(event: Any) -> tuple[str, dict[str, str | int]]:
     model = getattr(event, "model", None)
     if not model:
-        return "chat", _op("chat")
-    return f"chat {model}", {**_op("chat"), "gen_ai.request.model": model}
+        return "chat", {**_op("chat"), **_steps.attributes("llm")}
+    return f"chat {model}", {**_op("chat"), "gen_ai.request.model": model, **_steps.attributes("llm", model)}
 
 
 def _tool_step(event: Any) -> tuple[str, dict[str, str | int]]:
-    return f"execute_tool {event.tool_name}", {**_op("execute_tool"), "gen_ai.tool.name": event.tool_name}
+    return f"execute_tool {event.tool_name}", {
+        **_op("execute_tool"),
+        "gen_ai.tool.name": event.tool_name,
+        **_steps.attributes("tool", event.tool_name),
+    }
