@@ -58,6 +58,7 @@ try:
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
     raise ImportError("authfi.langgraph needs LangGraph: pip install 'authfi[langgraph]'") from exc
 
+from authfi import _steps
 from authfi._adapters import async_gateway_for
 from authfi.gateway import HOLD_MESSAGE, AsyncGateway, ToolAllowed, ToolRefused, token_refusal
 from authfi.langchain import LangChainIntegration
@@ -140,6 +141,42 @@ def _route_after_agent(state: Mapping[str, Any]) -> str:
     return "tools" if isinstance(last, AIMessage) and last.tool_calls else END
 
 
+def _graph_structure(graph: Any, max_rounds: int | None) -> dict[str, _steps.Structure]:
+    """The group of each node of a compiled graph that fans out or loops: ``{node name: structure}``."""
+    drawn = graph.get_graph()
+    nodes = [n for n in drawn.nodes if not (n.startswith("__") and n.endswith("__"))]
+    forward: dict[str, list[str]] = {n: [] for n in nodes}
+    fanned: dict[str, list[str]] = {n: [] for n in nodes}
+    for edge in drawn.edges:
+        if edge.source in forward and edge.target in forward:
+            forward[edge.source].append(edge.target)
+            if not edge.conditional:
+                fanned[edge.source].append(edge.target)
+    found: dict[str, _steps.Structure] = {}
+    for source, targets in fanned.items():
+        if len(set(targets)) > 1:
+            for target in set(targets):
+                found[target] = _steps.Structure(group=f"parallel:{source}", name=target)
+
+    def reaches(start: str) -> set[str]:
+        seen: set[str] = set()
+        pending = list(forward[start])
+        while pending:
+            node = pending.pop()
+            if node not in seen:
+                seen.add(node)
+                pending.extend(forward[node])
+        return seen
+
+    reach = {n: reaches(n) for n in nodes}
+    for node in nodes:
+        cycle = sorted({m for m in reach[node] if node in reach[m]} | ({node} if node in reach[node] else set()))
+        if node in reach[node]:
+            group = f"loop:{'+'.join(cycle)}"
+            found[node] = _steps.Structure(group=group, loop=True, max=max_rounds, name=node)
+    return found
+
+
 class LangGraphIntegration:
     """The AuthFI gateway for LangGraph: model, tools, and the approval node.
 
@@ -194,6 +231,20 @@ class LangGraphIntegration:
     def export_steps(self, *, capture_content: bool = False, **options: Any) -> TracerProvider:
         """Send this agent's steps to AuthFI; see :meth:`authfi.langchain.LangChainIntegration.export_steps`."""
         return self.langchain.export_steps(capture_content=capture_content, **options)
+
+    @staticmethod
+    def mark_steps(graph: Any, *, max_rounds: int | None = None) -> Any:
+        """Say which nodes of ``graph`` run together and which repeat, from the shape of the compiled graph. Returns it.
+
+        Nodes that one node fans out to by plain edges run in the same step: each carries ``authfi.step.group``
+        ``parallel:<node>``. Nodes in a cycle (a ReAct agent's ``agent`` and ``tools``) are a loop: each carries
+        ``authfi.step.group`` ``loop:<nodes>`` and ``authfi.loop.round``, counted from 1 for each run of the graph, and
+        ``authfi.loop.max`` when ``max_rounds`` is given (LangGraph's own limit is the run's ``recursion_limit``,
+        which a compiled graph does not know). Only names are read. Call it once, before the graph runs.
+        """
+        for name, structure in _graph_structure(graph, max_rounds).items():
+            _steps.register_structure(name, structure)
+        return graph
 
     # --- tools ----------------------------------------------------------------------------------------
 

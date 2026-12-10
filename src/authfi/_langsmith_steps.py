@@ -28,6 +28,7 @@ from collections import OrderedDict
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, cast
 
+from authfi import _steps
 from authfi._protocol.ids import Step
 from authfi.errors import IntegrationError
 
@@ -233,5 +234,6 @@ def use_run_ids(client: Any) -> None:
             if graph is not None:
                 span.set_attribute("gen_ai.operation.name", "invoke_agent")
                 span.set_attribute("gen_ai.agent.name", graph)
+            _steps.stamp(span)  # the run's type and names are all set by now
 
     cast("Any", exporter).__class__ = RunIdExporter

@@ -23,3 +23,5 @@ Start with the [quickstart](../quickstart.md). Every page has the same four part
 `<issuer>/gateway/llm`, tools through `<issuer>/gateway/mcp`, a call a person must approve pauses and resumes on the person's
 decision, and `export_steps()` (extra `otel`) sends the framework's steps to AuthFI. The token is attached to each
 request by the integration and never appears in a framework setting or a trace.
+
+What each step says about itself (its kind, group, loop round, retry) is the same everywhere: see [steps](steps.md).

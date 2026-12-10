@@ -26,6 +26,6 @@ for pending in adk.held_approvals(events):             # approval_id, tool, args
 
 - **Model:** Claude through LiteLLM on `<issuer>/gateway/llm`. **Tools:** the gateway's, as an ADK MCP toolset on `<issuer>/gateway/mcp`.
 - **Approval** is ADK's own confirmation request, answered on AuthFI's decision.
-- **Steps:** `adk.export_steps()`.
+- **Steps:** `adk.export_steps()`. `adk.mark_steps(root_agent)` marks sequential, parallel and loop agents and records callbacks and guardrails; `plugins=[adk.steps_plugin()]` records state changes. See [steps](steps.md).
 
 More: [docs/frameworks.md](../frameworks.md#google-adk).

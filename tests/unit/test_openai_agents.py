@@ -584,14 +584,16 @@ def test_the_steps_processor_names_every_kind_of_step() -> None:
 
     from authfi.openai_agents import _step  # pyright: ignore[reportPrivateUsage]
 
-    assert _step(AgentSpanData(name="a")) == (
-        "invoke_agent a",
-        {"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "a"},
-    )
+    name, attrs = _step(AgentSpanData(name="a"))
+    assert name == "invoke_agent a"
+    assert {k: v for k, v in attrs.items() if not k.startswith("authfi.")} == {
+        "gen_ai.operation.name": "invoke_agent",
+        "gen_ai.agent.name": "a",
+    }
     assert _step(FunctionSpanData(name="t", input="secret", output="secret"))[0] == "execute_tool t"
     name, attrs = _step(GenerationSpanData(model="m", usage={"input_tokens": 3, "output_tokens": 4, "other": 1}))
     assert name == "chat m"
-    assert attrs == {
+    assert {k: v for k, v in attrs.items() if not k.startswith("authfi.")} == {
         "gen_ai.operation.name": "chat",
         "gen_ai.request.model": "m",
         "gen_ai.usage.input_tokens": 3,
@@ -599,7 +601,8 @@ def test_the_steps_processor_names_every_kind_of_step() -> None:
     }
     assert _step(HandoffSpanData("a", "b"))[0] == "handoff a to b"
     assert _step(HandoffSpanData(None, None))[0] == "handoff ? to ?"
-    assert _step(GuardrailSpanData(name="g", triggered=True)) == ("guardrail g", {"authfi.guardrail.triggered": True})
+    name, attrs = _step(GuardrailSpanData(name="g", triggered=True))
+    assert name == "guardrail g" and attrs["authfi.step.kind"] == "guardrail"  # its outcome is set when the span ends
     assert _step(MCPListToolsSpanData(server="s"))[0] == "mcp_tools"
 
 

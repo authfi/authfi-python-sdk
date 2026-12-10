@@ -3,6 +3,28 @@
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0]
+
+### Added
+
+- Steps say what they are. Every framework's `export_steps()` now marks each span with `authfi.step.kind`
+  (`agent`, `llm`, `tool`, `retriever`, `handoff`, `guardrail`, `parallel`, `sequential`, `loop`, `callback`, `state`),
+  `authfi.step.name`, `authfi.step.group`, `authfi.step.summary` (built from names only), and where they apply
+  `authfi.step.outcome`, `authfi.step.keys`, `authfi.loop.round`, `authfi.loop.max` and `authfi.retry.attempt`. The
+  exporter holds every span to this allow-list. See [docs/frameworks/steps.md](docs/frameworks/steps.md).
+- Google ADK: `adk.mark_steps(root)` (sequential, parallel and loop agents, with groups, rounds and `max_iterations`;
+  callbacks and guardrails as steps with their outcome) and `adk.steps_plugin()` (state changes as steps naming the keys,
+  never the values).
+- LangGraph: `langgraph.mark_steps(graph)` marks fan-out groups and loops from the compiled graph.
+- CrewAI, OpenAI Agents and the Claude Agent SDK: step kinds, crew process, handoffs, guardrail outcomes, hooks and
+  a model request's retry attempts.
+- Reasoning text stays off. With `capture_content=True` a reasoning summary leaves as the content attribute
+  `gen_ai.reasoning.summary` (ADK thought parts, OpenAI Agents reasoning summaries) and AuthFI seals it.
+
+### Changed
+
+- The OpenAI Agents guardrail span no longer carries `authfi.guardrail.triggered`; its outcome is `authfi.step.outcome`.
+
 ## [0.2.0]
 
 The first public release, on PyPI as `authfi`: `pip install authfi`.

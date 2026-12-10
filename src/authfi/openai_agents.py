@@ -84,6 +84,7 @@ try:
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
     raise ImportError("authfi.openai_agents needs the OpenAI Agents SDK: pip install 'authfi[openai-agents]'") from exc
 
+from authfi import _steps
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for, httpx_of
 from authfi._protocol.ids import Step, inject_traceparent, register_step_source, step_traceparent
 from authfi._protocol.input_source import add_mark, responses_input_is_untrusted
@@ -215,7 +216,7 @@ class OpenAIAgentsIntegration:
         from authfi import otel
 
         provider = otel.register(self.source, capture_content=capture_content, **options)
-        steps = AuthFIStepsProcessor(provider)
+        steps = AuthFIStepsProcessor(provider, capture_content=capture_content)
         register_step_source(self.source, steps.current_step)
         self.configure_tracing([*processors, steps], capture_content=capture_content)
         return provider
@@ -249,10 +250,12 @@ def _step(data: object) -> tuple[str, dict[str, str | int | bool]]:
     if isinstance(data, AgentSpanData):
         attrs["gen_ai.operation.name"] = "invoke_agent"
         attrs["gen_ai.agent.name"] = data.name
+        attrs.update(_steps.attributes("agent", data.name))
         return f"invoke_agent {data.name}", attrs
     if isinstance(data, FunctionSpanData):
         attrs["gen_ai.operation.name"] = "execute_tool"
         attrs["gen_ai.tool.name"] = data.name
+        attrs.update(_steps.attributes("tool", data.name))
         return f"execute_tool {data.name}", attrs
     if isinstance(data, GenerationSpanData | ResponseSpanData):
         attrs["gen_ai.operation.name"] = "chat"
@@ -263,14 +266,26 @@ def _step(data: object) -> tuple[str, dict[str, str | int | bool]]:
             value = (data.usage or {}).get(source)
             if isinstance(value, int):
                 attrs[target] = value
+        attrs.update(_steps.attributes("llm", model))
         return f"chat {model}" if model else "chat", attrs
     if isinstance(data, HandoffSpanData):
         attrs["gen_ai.operation.name"] = "handoff"
+        attrs.update(_steps.attributes("handoff", data.from_agent, target=data.to_agent))
         return f"handoff {data.from_agent or '?'} to {data.to_agent or '?'}", attrs
     if isinstance(data, GuardrailSpanData):
-        attrs["authfi.guardrail.triggered"] = data.triggered
+        attrs.update(_steps.attributes("guardrail", data.name))  # the outcome is known when the span ends
         return f"guardrail {data.name}", attrs
     return str(getattr(data, "type", "span")), attrs
+
+
+def _reasoning_of(data: object) -> str | None:
+    """The reasoning summary of a model response, read only when content is captured."""
+    response = getattr(data, "response", None)
+    parts: list[str] = []
+    for item in getattr(response, "output", None) or []:
+        if getattr(item, "type", None) == "reasoning":
+            parts.extend(str(t) for t in (getattr(summary, "text", None) for summary in item.summary or []) if t)
+    return " ".join(parts) or None
 
 
 class AuthFIStepsProcessor(TracingProcessor):
@@ -281,7 +296,8 @@ class AuthFIStepsProcessor(TracingProcessor):
     :meth:`current_step` names the one executing, for the ``traceparent`` of a gateway call made inside it.
     """
 
-    def __init__(self, provider: TracerProvider) -> None:
+    def __init__(self, provider: TracerProvider, *, capture_content: bool = False) -> None:
+        self.capture_content = capture_content
         self._tracer = provider.get_tracer("authfi.openai_agents")
         self._open: dict[str, OtelSpan] = {}
         self._lock = threading.Lock()
@@ -296,11 +312,21 @@ class AuthFIStepsProcessor(TracingProcessor):
         with self._lock:
             self._open[key] = span
 
-    def _end(self, key: str, ended: int | None, error: object = None) -> None:
+    def _end(self, key: str, ended: int | None, error: object = None, data: object = None) -> None:
         with self._lock:
             span = self._open.pop(key, None)
         if span is None:
             return
+        if isinstance(data, GuardrailSpanData):
+            span.set_attributes(
+                _steps.attributes("guardrail", data.name, outcome="blocked" if data.triggered else "passed")
+            )
+        elif isinstance(data, HandoffSpanData):  # the agent it went to is known when the span ends
+            span.set_attributes(_steps.attributes("handoff", data.from_agent, target=data.to_agent))
+        elif self.capture_content and isinstance(data, ResponseSpanData):
+            reasoning = _reasoning_of(data)
+            if reasoning:  # a content attribute: leaves the process only if the exporter is told to capture content
+                span.set_attribute(_steps.REASONING, reasoning[: _steps.REASONING_LIMIT])
         if error:
             from opentelemetry.trace import Status, StatusCode
 
@@ -333,7 +359,7 @@ class AuthFIStepsProcessor(TracingProcessor):
 
     @override
     def on_span_end(self, span: Span[Any]) -> None:
-        self._end(span.span_id, _nanos(span.ended_at), span.error)
+        self._end(span.span_id, _nanos(span.ended_at), span.error, span.span_data)
 
     @override
     def shutdown(self) -> None:

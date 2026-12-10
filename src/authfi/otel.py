@@ -28,6 +28,7 @@ import weakref
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
+from authfi import _steps
 from authfi._protocol.urls import origin_of
 from authfi.errors import ConfigurationError
 from authfi.tokens import AsyncTokenSource, TokenSource
@@ -40,6 +41,7 @@ try:
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor, TracerProvider
     from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
+    from opentelemetry.trace import StatusCode
     from requests.auth import AuthBase
 except ImportError as error:  # pragma: no cover - exercised by installing the core package alone
     raise ConfigurationError(
@@ -49,7 +51,15 @@ except ImportError as error:  # pragma: no cover - exercised by installing the c
 if TYPE_CHECKING:
     from opentelemetry.context import Context
 
-__all__ = ["CONTENT_ATTRIBUTES", "AuthFISpanExporter", "StepAttributes", "endpoint_for", "exporter", "register"]
+__all__ = [
+    "CONTENT_ATTRIBUTES",
+    "AuthFISpanExporter",
+    "StepAttributes",
+    "StepStructure",
+    "endpoint_for",
+    "exporter",
+    "register",
+]
 
 _LOG = logging.getLogger("authfi.otel")
 
@@ -65,6 +75,7 @@ CONTENT_ATTRIBUTES = frozenset(
         "gen_ai.completion",
         "gen_ai.tool.call.arguments",
         "gen_ai.tool.call.result",
+        _steps.REASONING,
     }
 )
 _CONTENT_PREFIXES = ("gen_ai.prompt.", "gen_ai.completion.", "llm.input_messages", "llm.output_messages")
@@ -86,19 +97,14 @@ def _is_content(key: str) -> bool:
     return key in CONTENT_ATTRIBUTES or key.startswith(_CONTENT_PREFIXES)
 
 
-def _without_content(span: ReadableSpan) -> ReadableSpan:
-    attributes = dict(span.attributes or {})
-    events = tuple(e for e in span.events if not e.name.startswith("gen_ai."))
-    clean = {k: v for k, v in attributes.items() if not _is_content(k)}
-    if len(clean) == len(attributes) and len(events) == len(span.events):
-        return span
+def _rebuilt(span: ReadableSpan, attributes: Mapping[str, Any], events: Sequence[Any]) -> ReadableSpan:
     return ReadableSpan(
         name=span.name,
         context=span.context,
         parent=span.parent,
         resource=span.resource,
-        attributes=clean,
-        events=events,
+        attributes=dict(attributes),
+        events=tuple(events),
         links=span.links,
         kind=span.kind,
         status=span.status,
@@ -106,6 +112,22 @@ def _without_content(span: ReadableSpan) -> ReadableSpan:
         end_time=span.end_time,
         instrumentation_scope=span.instrumentation_scope,
     )
+
+
+def _without_content(span: ReadableSpan) -> ReadableSpan:
+    attributes = dict(span.attributes or {})
+    events = tuple(e for e in span.events if not e.name.startswith("gen_ai."))
+    clean = {k: v for k, v in attributes.items() if not _is_content(k)}
+    if len(clean) == len(attributes) and len(events) == len(span.events):
+        return span
+    return _rebuilt(span, clean, events)
+
+
+def _within_contract(span: ReadableSpan) -> ReadableSpan:
+    """``span`` with the step vocabulary held to its contract (:func:`authfi._steps.clean`)."""
+    attributes = dict(span.attributes or {})
+    clean = _steps.clean(attributes)
+    return span if clean == attributes else _rebuilt(span, clean, span.events)
 
 
 class _CurrentToken(AuthBase):
@@ -192,7 +214,7 @@ class AuthFISpanExporter(SpanExporter):
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
         """Send ``spans``; a failure (including a token that could not be renewed) is logged and reported."""
-        batch = [redact_span(s if self._capture_content else _without_content(s)) for s in spans]
+        batch = [redact_span(_within_contract(s if self._capture_content else _without_content(s))) for s in spans]
         try:
             return self._inner.export(batch)
         except Exception as error:  # a span exporter must not raise into the application
@@ -237,6 +259,77 @@ class StepAttributes(SpanProcessor):
     def force_flush(self, timeout_millis: int = 30_000) -> bool:
         """Nothing is buffered."""
         return True
+
+
+_CONTAINER_KINDS = frozenset({"parallel", "sequential", "loop"})
+
+
+class StepStructure(SpanProcessor):
+    """Says what each span is as a step: its kind, its place in a workflow, its round and its retry.
+
+    On start it sets ``authfi.step.kind`` and a summary from the span's own GenAI attributes, then what the framework
+    registered for the span's name (:func:`authfi._steps.register_structure`: the container and group of an ADK
+    workflow agent, the loop a LangGraph node is in), the loop round, and the retry attempt of a model or tool call
+    that follows a failed one. It never overrides an attribute the span already has, and reads no content.
+    """
+
+    def on_start(self, span: Span, parent_context: Context | None = None) -> None:
+        """Set the step attributes the span does not already have."""
+        if span.name.startswith("authfi.step"):
+            return
+        current = span.attributes or {}
+        structure = _steps.structure_of(span.name)
+        kind = structure.kind if structure is not None and structure.kind else _steps.baseline_kind(current, span.name)
+        trace_id, parent = _ids(span)
+        looped = structure is not None and structure.loop
+        round_ = _steps.tracker.round(trace_id, parent, span.name) if looped else None
+        group = structure.group if structure is not None else None
+        limit = structure.max if structure is not None else None
+        if kind is None:  # framework plumbing the application still grouped: only where it sits
+            values: dict[str, Any] = _steps.clean({_steps.GROUP: group, _steps.ROUND: round_, _steps.MAX: limit})
+        else:
+            name = structure.name if structure is not None and structure.name else _display_name(span, current)
+            values = dict(_steps.attributes(kind, name, group=group, round=round_, max=limit))
+        if not looped and kind not in _CONTAINER_KINDS:
+            attempt = _steps.tracker.attempt(trace_id, parent, span.name)
+            if attempt > 1:
+                values[_steps.ATTEMPT] = attempt
+        for key, value in values.items():
+            if key not in current:
+                span.set_attribute(key, value)
+
+    def on_end(self, span: ReadableSpan) -> None:
+        """Note whether a model or tool call failed, so that a call of the same name that follows is a retry."""
+        if span.name.startswith("authfi.step") or span.context is None:
+            return
+        trace_id, parent = _ids(span)
+        _steps.tracker.ended(trace_id, parent, span.name, span.status.status_code == StatusCode.ERROR)
+
+    def shutdown(self) -> None:
+        """Nothing to release."""
+
+    def force_flush(self, timeout_millis: int = 30_000) -> bool:
+        """Nothing is buffered."""
+        return True
+
+
+def _ids(span: ReadableSpan) -> tuple[str, str]:
+    context = span.get_span_context()
+    parent = span.parent
+    return (
+        format(context.trace_id, "032x") if context is not None else "",
+        format(parent.span_id, "016x") if parent is not None else "",
+    )
+
+
+def _display_name(span: ReadableSpan, attrs: Mapping[str, Any]) -> str | None:
+    """The name a step is known by: its GenAI name attribute, else what follows the verb in its span name."""
+    for key in ("gen_ai.agent.name", "gen_ai.tool.name", "gen_ai.request.model"):
+        value = attrs.get(key)
+        if isinstance(value, str) and value:
+            return value
+    _, _, rest = span.name.partition(" ")
+    return rest or None
 
 
 def exporter(
@@ -288,6 +381,7 @@ def register(
         return provider
     provider.add_span_processor(StepAttributes(source))
     provider.add_span_processor(LangSmithAttributes(source))
+    provider.add_span_processor(StepStructure())
     provider.add_span_processor(BatchSpanProcessor(exporter(source, capture_content=capture_content, loop=loop)))
     done.add(source)
     return provider

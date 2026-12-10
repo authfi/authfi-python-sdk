@@ -31,6 +31,8 @@
 
 from __future__ import annotations
 
+import functools
+import inspect
 import os
 from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -40,12 +42,14 @@ from typing_extensions import override
 
 try:
     import httpx
-    from google.adk.agents import LlmAgent
+    from google.adk.agents import LlmAgent, LoopAgent, ParallelAgent, SequentialAgent
+    from google.adk.agents.base_agent import BaseAgent
     from google.adk.agents.readonly_context import ReadonlyContext
     from google.adk.events import Event
     from google.adk.models.lite_llm import LiteLlm
     from google.adk.models.llm_request import LlmRequest
     from google.adk.models.llm_response import LlmResponse
+    from google.adk.plugins.base_plugin import BasePlugin
     from google.adk.tools.base_tool import BaseTool
     from google.adk.tools.mcp_tool.mcp_session_manager import StreamableHTTPConnectionParams
     from google.adk.tools.mcp_tool.mcp_toolset import McpToolset
@@ -55,6 +59,7 @@ try:
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
     raise ImportError("authfi.adk needs Google ADK: pip install 'authfi[adk]'") from exc
 
+from authfi import _steps
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for
 from authfi._holds import Held, HeldCalls
 from authfi._protocol.ids import inject_traceparent
@@ -77,7 +82,7 @@ if TYPE_CHECKING:
 
     from authfi.client import AsyncAuthFI
 
-__all__ = ["ADKIntegration", "AuthFILiteLlm", "PendingApproval"]
+__all__ = ["ADKIntegration", "AuthFILiteLlm", "AuthFIStepsPlugin", "PendingApproval"]
 
 #: The function call ADK asks the application with for a tool confirmation.
 CONFIRMATION_CALL = "adk_request_confirmation"
@@ -94,6 +99,133 @@ class PendingApproval(BasePendingApproval):
     """A call the gateway holds until a person approves it; ``call_id`` is ADK's confirmation request."""
 
     call_id: str
+
+
+# --- steps: the shape of a workflow, and the callbacks, guardrails and state changes that are not spans ----------
+
+#: The agent callbacks, each with the step it is and what returning a value means.
+#: ``blocked``: the callback stopped the step; ``changed``: it replaced what the step made.
+_CALLBACKS: dict[str, tuple[str, str]] = {
+    "before_agent_callback": ("callback", "blocked"),
+    "after_agent_callback": ("callback", "changed"),
+    "before_model_callback": ("guardrail", "blocked"),
+    "after_model_callback": ("callback", "changed"),
+    "before_tool_callback": ("guardrail", "blocked"),
+    "after_tool_callback": ("callback", "changed"),
+}
+_WATCHED = "_authfi_watched"
+
+
+def _callback_name(callback: Any) -> str:
+    return str(getattr(callback, "__name__", None) or type(callback).__name__)
+
+
+def _watched(callback: Any, kind: str, returned: str) -> Any:
+    """``callback`` that also records a step: its name and whether it passed, or blocked or changed what it was given.
+
+    Only the name and the outcome are recorded; never the arguments or what the callback returned.
+    """
+    if getattr(callback, _WATCHED, False) or isinstance(getattr(callback, "__self__", None), ADKIntegration):
+        return callback
+    name = _callback_name(callback)
+
+    @functools.wraps(callback)
+    async def watched(*args: Any, **kwargs: Any) -> Any:
+        try:
+            result = callback(*args, **kwargs)
+            if inspect.isawaitable(result):
+                result = await result
+        except BaseException:
+            _steps.emit(kind, name, outcome="blocked")
+            raise
+        _steps.emit(kind, name, outcome=returned if result is not None else "passed")
+        return result
+
+    setattr(watched, _WATCHED, True)
+    return watched
+
+
+def _each(value: Any, wrap: Any) -> Any:
+    if isinstance(value, list | tuple):
+        return [wrap(c) for c in cast(Sequence[Any], value)]
+    return wrap(value) if value is not None else None
+
+
+def _agents(root: BaseAgent) -> Iterable[BaseAgent]:
+    pending = [root]
+    seen: set[int] = set()
+    while pending:
+        agent = pending.pop(0)
+        if id(agent) in seen:
+            continue
+        seen.add(id(agent))
+        yield agent
+        pending.extend(agent.sub_agents)
+
+
+def _container_of(agent: BaseAgent) -> str | None:
+    if isinstance(agent, LoopAgent):
+        return "loop"
+    if isinstance(agent, ParallelAgent):
+        return "parallel"
+    return "sequential" if isinstance(agent, SequentialAgent) else None
+
+
+def mark_steps(root: BaseAgent, *, callbacks: bool = True) -> BaseAgent:
+    """Say what each agent under ``root`` is, and record its callbacks and guardrails as steps. Returns ``root``.
+
+    A ``SequentialAgent``, ``ParallelAgent`` or ``LoopAgent`` is a ``sequential``, ``parallel`` or ``loop`` step with
+    ``authfi.step.group`` its own name; each of its sub-agents carries that group, and a loop's sub-agents carry
+    ``authfi.loop.round`` and, with ``max_iterations``, ``authfi.loop.max``. Callbacks you set on an agent become
+    ``callback`` steps, and ``before_model`` and ``before_tool`` callbacks ``guardrail`` steps, each with its name and
+    its outcome (``passed``, ``blocked``, or ``changed``). Call it once on the root agent, before the runner runs;
+    ``callbacks=False`` only says what each agent is.
+    """
+    for agent in _agents(root):
+        container = _container_of(agent)
+        parent = agent.parent_agent
+        group = limit = None
+        member_of_loop = False
+        if container is not None:
+            group = agent.name
+            limit = agent.max_iterations if isinstance(agent, LoopAgent) else None
+        elif parent is not None and _container_of(parent) is not None:
+            group = parent.name
+            member_of_loop = isinstance(parent, LoopAgent)
+            limit = parent.max_iterations if isinstance(parent, LoopAgent) else None
+        _steps.register_structure(
+            f"invoke_agent {agent.name}",
+            _steps.Structure(kind=container, group=group, loop=member_of_loop, max=limit, name=agent.name),
+        )
+        for field, (kind, returned) in _CALLBACKS.items() if callbacks else ():
+            current = getattr(agent, field, None)
+            if current:
+                setattr(agent, field, _each(current, lambda c, k=kind, r=returned: _watched(c, k, r)))
+    return root
+
+
+class AuthFIStepsPlugin(BasePlugin):
+    """ADK plugin: a state change is a ``state`` step with the names of the keys changed, never their values.
+
+    With ``capture_content`` the reasoning summary the model gave is added as a content attribute of an ``llm`` step.
+    The exporter sends it only when its own ``capture_content`` is on, and AuthFI seals it. Pass it to the runner:
+    ``InMemoryRunner(agent=..., plugins=[adk.steps_plugin()])``.
+    """
+
+    def __init__(self, *, capture_content: bool = False) -> None:
+        super().__init__(name="authfi_steps")
+        self.capture_content = capture_content
+
+    @override
+    async def on_event_callback(self, *, invocation_context: Any, event: Event) -> Event | None:
+        delta = getattr(event.actions, "state_delta", None)
+        if delta:
+            _steps.emit("state", None, outcome="changed", keys=[str(k) for k in cast(Mapping[Any, Any], delta)])
+        if self.capture_content and event.content is not None:
+            for part in event.content.parts or []:
+                if getattr(part, "thought", False):
+                    _steps.reasoning_step(part.text, capture_content=True)
+        return None
 
 
 class AuthFILiteLlm(LiteLlm):
@@ -314,7 +446,8 @@ class ADKIntegration:
             "model": self.model(model),
             "tools": [self.toolset(), *tools],
         }
-        return LlmAgent(**options)
+        # Your callbacks stay as you gave them: ``mark_steps`` on the root agent is what records them as steps.
+        return cast(LlmAgent, mark_steps(LlmAgent(**options), callbacks=False))
 
     # --- for the application -----------------------------------------------------------------------------
 
@@ -390,6 +523,16 @@ class ADKIntegration:
     def run_id(self) -> str:
         """The credential's run: on every gateway call (``X-Request-Id``) and every exported step."""
         return cast(str, getattr(self.source, "run_id", None) or "")
+
+    @staticmethod
+    def steps_plugin(*, capture_content: bool = False) -> AuthFIStepsPlugin:
+        """The ADK plugin that records state changes as steps (and reasoning, with ``capture_content``)."""
+        return AuthFIStepsPlugin(capture_content=capture_content)
+
+    @staticmethod
+    def mark_steps(root: BaseAgent) -> BaseAgent:
+        """Say what each agent under ``root`` is and record its callbacks as steps; see :func:`mark_steps`."""
+        return mark_steps(root)
 
     def export_steps(self, *, capture_content: bool = False, **options: Any) -> TracerProvider:
         """Send this agent's steps to AuthFI (extra ``otel``): ADK's own OpenTelemetry spans, content off.
