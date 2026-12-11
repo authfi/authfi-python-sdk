@@ -1380,7 +1380,7 @@ async def _through_the_proxy(claude: ClaudeAgentIntegration, bodies: list[str]) 
 
     options = await claude.options(model="claude-haiku-5-5")
     base = dict(options.env)["ANTHROPIC_BASE_URL"]
-    async with httpx.AsyncClient() as http:
+    async with httpx.AsyncClient(timeout=_EXPORT_TIMEOUT) as http:
         for body in bodies:
             await http.post(base + "/v1/messages", content=body, headers={"content-type": "application/json"})
 
