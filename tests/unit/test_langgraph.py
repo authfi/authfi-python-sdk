@@ -543,8 +543,8 @@ async def test_without_export_steps_no_run_is_named(fake: FakeGateway, langgraph
     await graph.ainvoke(ask("Summarise the wiki"), CONFIG)
 
     assert step_traceparent(langgraph.source) is None  # nothing is exported, so there is no step to name
-    # (what the call carries then is the active OpenTelemetry span, if the application has one, else a fresh value)
-    assert all("traceparent" in r["headers"] for r in fake.model_requests())
+    # (what the call carries then is the active OpenTelemetry span, if the application has one, else none)
+    assert all("traceparent" not in r["headers"] for r in fake.model_requests())
 
 
 def test_a_langsmith_whose_bridge_moved_is_refused() -> None:

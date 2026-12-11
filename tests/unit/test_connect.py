@@ -232,7 +232,7 @@ def test_a_machine_clients_calls_say_so_and_carry_the_run(platform: Platform, cl
     assert second.headers["x-request-id"] == "batch-7.2"
     assert first.headers["user-agent"].startswith("authfi-python/")
     assert first.headers["user-agent"].endswith("authfi-credential/client-credentials")
-    assert "traceparent" in first.headers
+    assert "traceparent" not in first.headers  # no step and no span: none is made up
 
 
 def test_an_agents_calls_carry_the_run_and_no_client_label(platform: AgentPlatform, key_file: Path) -> None:

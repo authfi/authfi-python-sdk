@@ -103,12 +103,10 @@ def test_idempotency_keys_are_uuid7() -> None:
         assert parsed.variant == uuid.RFC_4122
 
 
-def test_traceparent_is_fresh_and_unsampled_without_opentelemetry() -> None:
+def test_no_traceparent_is_made_up_without_a_step_or_a_span() -> None:
     headers: dict[str, str] = {}
     inject_traceparent(headers)
-    value = headers["traceparent"]
-    assert value.startswith("00-") and value.endswith("-00")
-    assert trace_id_of(value) is not None
+    assert headers == {}
 
 
 def test_a_callers_traceparent_is_kept() -> None:

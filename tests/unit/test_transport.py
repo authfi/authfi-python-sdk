@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import replace
 from urllib.parse import parse_qs
 
 import httpx
@@ -226,7 +227,7 @@ def test_the_user_agent_names_the_sdk(clock: FakeClock) -> None:
     assert agent.startswith(f"authfi-python/{__version__} (python 3.")
     assert "httpx " in agent
     assert user_agent("myapp/1.0").endswith(" myapp/1.0")
-    assert "traceparent" in server.requests[0].headers
+    assert "traceparent" not in server.requests[0].headers  # no step and no span: none is made up
 
 
 def test_redirects_are_refused_not_followed(clock: FakeClock) -> None:
@@ -392,14 +393,19 @@ def test_a_deprecation_is_logged_once_per_url(clock: FakeClock, caplog: pytest.L
     assert "successor is https://acme.authfi.io/oauth/token" in messages[0]
 
 
+def _traced(sent: HttpRequest) -> HttpRequest:
+    """``sent`` carrying a traceparent of the caller's, as a call made inside a step does."""
+    return replace(sent, headers={"traceparent": "00-" + "3" * 32 + "-" + "4" * 16 + "-01"})
+
+
 def test_a_traceparent_an_edge_dropped_is_named_once(clock: FakeClock, caplog: pytest.LogCaptureFixture) -> None:
     def new_trace(_r: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={}, headers={"traceparent": "00-" + "1" * 32 + "-" + "2" * 16 + "-01"})
 
     t = transport(Server(new_trace, failures=5), clock)
     with caplog.at_level(logging.WARNING, logger="authfi"):
-        first = t.send(request(Retry.SAFE))
-        t.send(request(Retry.SAFE))
+        first = t.send(_traced(request(Retry.SAFE)))
+        t.send(_traced(request(Retry.SAFE)))
     assert first.dropped_header == "traceparent"
     assert len([r for r in caplog.records if "did not arrive" in r.getMessage()]) == 1
 

@@ -427,8 +427,9 @@ STEP = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 TOOL_USE_ID = "toolu_01ABCdefGHI"
 
 
-def _traceparent_of(request: dict[str, Any]) -> str:
-    return str(request["headers"]["traceparent"])
+def _traceparent_of(request: dict[str, Any]) -> str | None:
+    value = request["headers"].get("traceparent")
+    return None if value is None else str(value)
 
 
 async def _model_call_with(base_url: str, traceparent: str | None) -> httpx.Response:
@@ -448,10 +449,9 @@ async def test_the_traceparent_claude_code_sends_is_the_model_calls(
     for sent in (STEP, STEP.upper()):
         await _model_call_with(base_url, sent)
         assert _traceparent_of(gw.model_requests()[-1]) == STEP
-    for not_one in ("nonsense", STEP + "-x", None):  # not a step of any exported span: fresh and unsampled
+    for not_one in ("nonsense", STEP + "-x", None):  # not a step of any exported span: none is sent, none is made up
         await _model_call_with(base_url, not_one)
-        assert _traceparent_of(gw.model_requests()[-1]).endswith("-00")
-    assert len({_traceparent_of(r) for r in gw.model_requests()[-3:]}) == 3
+        assert _traceparent_of(gw.model_requests()[-1]) is None
 
 
 async def test_the_call_made_for_a_tool_names_the_model_request_that_asked_for_it(
@@ -476,7 +476,7 @@ async def test_the_call_made_for_a_tool_names_the_model_request_that_asked_for_i
         if r["path"] == "/gateway/mcp" and cast("dict[str, Any]", r["json"] or {}).get("method") == "tools/call"
     ]
     assert _traceparent_of(calls[0]) == STEP
-    assert _traceparent_of(calls[1]).endswith("-00")  # a call nobody saw the model ask for names no step
+    assert _traceparent_of(calls[1]) is None  # a call nobody saw the model ask for names no step
 
 
 def test_tool_calls_are_found_in_an_answer_whatever_the_chunks() -> None:

@@ -70,21 +70,18 @@ def test_a_step_is_for_the_credential_it_was_registered_for() -> None:
     register_step_source(mine, lambda: (TRACE, SPAN))
     headers: dict[str, str] = {}
     inject_traceparent(headers, theirs)
-    assert headers["traceparent"] != STEP and headers["traceparent"].endswith("-00")
+    assert "traceparent" not in headers  # another credential's step is not this one's
     assert step_traceparent(theirs) is None
     assert step_traceparent(None) is None
 
 
-def test_with_no_step_executing_the_value_is_fresh_and_unsampled() -> None:
+def test_with_no_step_executing_and_no_span_no_traceparent_is_sent() -> None:
     owner = Owner()
     register_step_source(owner, lambda: None)
-    seen: set[str] = set()
     for _ in range(3):
         headers: dict[str, str] = {}
         inject_traceparent(headers, owner)
-        assert headers["traceparent"].endswith("-00") and trace_id_of(headers["traceparent"])
-        seen.add(headers["traceparent"])
-    assert len(seen) == 3
+        assert "traceparent" not in headers  # a fresh id per request would be one run per call at the gateway
 
 
 def test_a_header_the_caller_set_is_not_overwritten() -> None:
@@ -204,7 +201,7 @@ def test_a_malformed_meta_is_not_a_step_and_the_call_is_still_sent(agent: AgentA
     client.post(gateway.mcp_url, json=[1])
     assert len(server.seen) == 8
     for request in server.seen:
-        assert request.headers["traceparent"].endswith("-00")
+        assert "traceparent" not in request.headers  # no step, and a meta that names none is no step
 
 
 def test_a_meta_does_not_replace_a_header_the_caller_set(agent: AgentAuth) -> None:
@@ -219,7 +216,7 @@ def test_the_meta_is_read_from_the_mcp_route_only(agent: AgentAuth) -> None:
     client, server = _client(gateway)
     client.post(gateway.model_base_url("anthropic") + "/v1/messages", json=_call({"traceparent": STEP}))
     client.get(gateway.mcp_url, params={"_meta": json.dumps({"traceparent": STEP})})
-    assert [r.headers["traceparent"] == STEP for r in server.seen] == [False, False]
+    assert [r.headers.get("traceparent") == STEP for r in server.seen] == [False, False]
 
 
 def test_a_streamed_body_is_not_read(agent: AgentAuth) -> None:
@@ -230,7 +227,7 @@ def test_a_streamed_body_is_not_read(agent: AgentAuth) -> None:
         yield json.dumps(_call({"traceparent": STEP})).encode()
 
     client.post(gateway.mcp_url, content=body())
-    assert server.seen[0].headers["traceparent"].endswith("-00")
+    assert "traceparent" not in server.seen[0].headers
 
 
 def test_a_call_with_no_meta_carries_the_step_executing_when_it_is_sent(agent: AgentAuth) -> None:
@@ -251,7 +248,7 @@ def test_cloud_credentials_are_asked_for_by_the_step_executing(agent: AgentAuth,
     platform.route("POST", "/gateway/mcp", door)
     gateway = agent.gateway()
     gateway.cloud_credentials("prod", "deployer")
-    assert seen[0].headers["traceparent"].endswith("-00")  # no step: the transport's own fresh value
+    assert "traceparent" not in seen[0].headers  # no step: none is made up
 
     register_step_source(agent, lambda: (TRACE, SPAN))
     gateway.cloud_credentials("prod", "deployer")
@@ -353,9 +350,9 @@ def test_a_task_names_the_step_its_agent_has() -> None:
             task2.gateway().http_client().post(
                 gateway.mcp_url, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
             )
-    sent = [r["headers"]["traceparent"] for r in gateway.requests if r["path"] == "/gateway/mcp"]
+    sent = [r["headers"].get("traceparent") for r in gateway.requests if r["path"] == "/gateway/mcp"]
     assert sent[0] == STEP
-    assert sent[1] != STEP and sent[1].endswith("-00")  # another agent's task has no step of this one's
+    assert sent[1] is None  # another agent's task has no step of this one's, and none is made up
 
 
 def _person() -> Any:
@@ -403,9 +400,9 @@ async def test_an_async_task_names_the_step_its_agent_has() -> None:
             other = af.agent("agt_asteps2", AgentKey.generate(kid="k2"))
             async with await other.task("support.refund", subject_token=person, params={"order": "4411"}) as task2:
                 await task2.gateway().http_client().post(gateway.mcp_url, json=body)
-    sent = [r["headers"]["traceparent"] for r in gateway.requests if r["path"] == "/gateway/mcp"]
+    sent = [r["headers"].get("traceparent") for r in gateway.requests if r["path"] == "/gateway/mcp"]
     assert sent[0] == STEP
-    assert sent[1] != STEP and sent[1].endswith("-00")
+    assert sent[1] is None
 
 
 async def test_an_async_person_acting_token_and_resource_token_name_the_step_their_agent_has() -> None:
@@ -490,3 +487,29 @@ async def test_the_async_credentials_made_from_an_agent_are_collected_with_their
             del task
             gc.collect()
             assert tref() is None and tkey not in _parents
+
+
+# --- the three cases: a step, an active span, neither -----------------------------------------------------
+
+
+def test_the_three_cases_of_a_traceparent_a_step_a_span_and_neither() -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.trace import TracerProvider
+
+    owner = Owner()
+    register_step_source(owner, lambda: (TRACE, SPAN))
+    nothing = Owner()  # a credential with no step source
+
+    stepped: dict[str, str] = {}
+    inject_traceparent(stepped, owner)
+    assert stepped["traceparent"] == STEP  # 1. the executing step, exactly as before
+
+    with TracerProvider().get_tracer("t").start_as_current_span("ambient") as span:
+        spanned: dict[str, str] = {}
+        inject_traceparent(spanned, nothing)
+        context = span.get_span_context()
+    assert trace_id_of(spanned["traceparent"]) == format(context.trace_id, "032x")  # 2. the active span, as before
+
+    neither: dict[str, str] = {}
+    inject_traceparent(neither, nothing)
+    assert "traceparent" not in neither  # 3. neither: none, so the gateway can tell a run from a call

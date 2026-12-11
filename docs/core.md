@@ -57,7 +57,7 @@ Every request the SDK makes:
 - follows no redirect, and reads at most 1 MiB of an answer (256 KiB of a discovery document);
 - sends a `User-Agent` naming the SDK, an `X-Request-Id` (the same on every retry of one call)
   and a W3C `traceparent` (the framework step executing, else the active OpenTelemetry span when
-  `opentelemetry-api` is installed, else a fresh value with the sampled flag off; one you set is kept).
+  `opentelemetry-api` is installed, else none; one you set is kept).
 
 A request is sent again only when that is safe:
 
