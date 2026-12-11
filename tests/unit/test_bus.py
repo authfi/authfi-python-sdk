@@ -7,6 +7,7 @@ import os
 import socket
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -180,6 +181,10 @@ def test_a_bus_that_rejects_the_handshake_is_an_error(
         _bus.open_verified_bus(f"unix:path={path}", ME)
 
 
+#: The most connects the symlink-swap test makes while waiting for the swap to land on both sides.
+_MOST_TRIES = 20_000
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need a privilege on Windows")
 def test_a_symlink_swapped_while_connecting_never_reaches_a_foreign_listener(
     bus_path: Callable[..., tuple[FakeBus, str]], peers: dict[str, int], tmp_path: Path
@@ -207,16 +212,18 @@ def test_a_symlink_swapped_while_connecting_never_reaches_a_foreign_listener(
     swapper.start()
     connected = refused = 0
     try:
-        for _ in range(120):
+        # Connect until the swap has landed on both sides: a loaded machine can starve the swapping thread for
+        # many connects, so a fixed number of tries proves nothing. The cap is a count of tries, never a time.
+        while (connected == 0 or refused == 0) and connected + refused < _MOST_TRIES:
             try:
                 _bus.open_verified_bus(f"unix:path={link}", ME).close()
                 connected += 1
             except _bus.BusPeerError:
                 refused += 1
+            time.sleep(0)  # let the swapping thread run
     finally:
         stop.set()
         swapper.join(timeout=2)
-    assert connected + refused == 120
     assert refused > 0 and connected > 0  # the swap really did land on both sides
     assert evil.received == []  # nothing was ever sent to the foreign listener
 
