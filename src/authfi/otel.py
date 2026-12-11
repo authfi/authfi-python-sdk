@@ -28,7 +28,7 @@ import weakref
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
-from authfi import _steps
+from authfi import _langsmith_steps, _steps
 from authfi._protocol.urls import origin_of
 from authfi.errors import ConfigurationError
 from authfi.tokens import AsyncTokenSource, TokenSource
@@ -291,7 +291,9 @@ class StepStructure(SpanProcessor):
             name = structure.name if structure is not None and structure.name else _display_name(span, current)
             values = dict(_steps.attributes(kind, name, group=group, round=round_, max=limit))
         if not looped and kind not in _CONTAINER_KINDS:
-            attempt = _steps.tracker.attempt(trace_id, parent, span.name)
+            attempt = _node_attempt(span)
+            if attempt is None:
+                attempt = _steps.tracker.attempt(trace_id, parent, span.name)
             if attempt > 1:
                 values[_steps.ATTEMPT] = attempt
         for key, value in values.items():
@@ -311,6 +313,12 @@ class StepStructure(SpanProcessor):
     def force_flush(self, timeout_millis: int = 30_000) -> bool:
         """Nothing is buffered."""
         return True
+
+
+def _node_attempt(span: Span) -> int | None:
+    """The attempt of a LangGraph node run, counted where the node runs, for the span made for it; else ``None``."""
+    context = span.get_span_context()
+    return _langsmith_steps.attempt_of(context.span_id)
 
 
 def _ids(span: ReadableSpan) -> tuple[str, str]:

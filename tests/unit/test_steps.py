@@ -295,3 +295,89 @@ def test_what_the_exporter_sends_is_inside_the_contract() -> None:
 
     (sent,) = inner.sent
     assert dict(sent.attributes) == {"authfi.step.kind": "tool"}
+
+
+# --- LangGraph retries are counted where the node runs, not where the bridge thread gets to it ----------------
+
+
+def _node_runs(count: int, *, failing: tuple[type[BaseException], ...]) -> list[Any]:
+    """``count`` runs of one LangGraph node's task, in order; each ends with the matching error of ``failing``."""
+    import uuid
+
+    from authfi import _langsmith_steps as ls
+
+    ls._node_attempts.clear()  # pyright: ignore[reportPrivateUsage]
+    ls._attempts.clear()  # pyright: ignore[reportPrivateUsage]
+    ids = [uuid.uuid4() for _ in range(count)]
+    meta = {"langgraph_node": "flaky", "langgraph_checkpoint_ns": "flaky:task-1"}
+    for index, run_id in enumerate(ids):
+        ls._chain_started(run_id, None, "flaky", meta)  # pyright: ignore[reportPrivateUsage]
+        if index < len(failing):
+            ls._chain_ended(run_id, failing[index]())  # pyright: ignore[reportPrivateUsage]
+        else:
+            ls._chain_ended(run_id)  # pyright: ignore[reportPrivateUsage]
+    return ids
+
+
+def _spans_made_in_order(run_ids: list[Any], order: list[int]) -> dict[int, dict[str, Any]]:
+    """Make a span per run, with its run's span id, in ``order``; the attributes by position in ``run_ids``."""
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.sdk.trace.id_generator import RandomIdGenerator
+    from opentelemetry.trace import Status, StatusCode
+
+    from authfi import _langsmith_steps as ls
+    from authfi.otel import StepStructure
+
+    class Announced(RandomIdGenerator):
+        """The span id of the run whose span is being made, as the bridge announces it."""
+
+        next_id = 0
+
+        def generate_span_id(self) -> int:
+            return Announced.next_id
+
+    memory = InMemorySpanExporter()
+    provider = TracerProvider(id_generator=Announced())
+    provider.add_span_processor(StepStructure())
+    provider.add_span_processor(SimpleSpanProcessor(memory))
+    tracer = provider.get_tracer("t")
+    made: dict[int, Any] = {}
+    for position in order:  # every span starts before any ends: the bridge thread's worst order
+        Announced.next_id = ls.span_id_of(run_ids[position])
+        made[position] = tracer.start_span("flaky")
+    for position in order:
+        made[position].set_status(Status(StatusCode.ERROR))
+        made[position].end()
+    by_id = {ls.span_id_of(run_id): position for position, run_id in enumerate(run_ids)}
+    finished = memory.get_finished_spans()
+    contexts = [s.get_span_context() for s in finished]
+    assert all(c is not None for c in contexts)
+    return {
+        by_id[c.span_id]: dict(s.attributes or {}) for s, c in zip(finished, contexts, strict=True) if c is not None
+    }
+
+
+@pytest.mark.parametrize("order", [[0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]])
+def test_a_retried_nodes_attempts_do_not_depend_on_the_order_its_spans_are_made(order: list[int]) -> None:
+    _steps.tracker.__init__()  # type: ignore[misc]
+    runs = _node_runs(3, failing=(ConnectionError, ConnectionError))
+
+    attributes = _spans_made_in_order(runs, order)
+
+    assert [attributes[i].get("authfi.retry.attempt") for i in range(3)] == [None, 2, 3]
+
+
+def test_a_node_that_paused_for_a_person_and_ran_again_is_not_a_retry() -> None:
+    _steps.tracker.__init__()  # type: ignore[misc]
+
+    class GraphInterrupt(Exception):
+        """Named as LangGraph's pause is: a name, not an import, is what the counting reads."""
+
+    runs = _node_runs(2, failing=(GraphInterrupt,))
+
+    attributes = _spans_made_in_order(runs, [0, 1])
+
+    assert [attributes[i].get("authfi.retry.attempt") for i in range(2)] == [None, None]
