@@ -77,6 +77,7 @@ try:
         ToolUsageFinishedEvent,
         ToolUsageStartedEvent,
         crewai_event_bus,
+        event_context,
     )
     from crewai.events.base_events import BaseEvent
     from crewai.events.event_context import get_current_parent_id
@@ -89,12 +90,6 @@ try:
     from pydantic import PrivateAttr
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
     raise ImportError("authfi.crewai needs CrewAI with MCP: pip install 'authfi[crewai]'") from exc
-
-_EVENT_STACK: Any
-try:
-    from crewai.events.event_context import _event_id_stack as _EVENT_STACK  # pyright: ignore
-except ImportError:  # pragma: no cover - a CrewAI that moved it: only the innermost event is read
-    _EVENT_STACK = None
 
 from authfi import _steps
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for
@@ -110,6 +105,9 @@ if TYPE_CHECKING:
     from opentelemetry.trace import Span as OtelSpan
 
     from authfi.client import AsyncAuthFI
+
+#: CrewAI's event stack, a private name: a CrewAI that moved it leaves only the innermost event readable.
+_EVENT_STACK: Any = getattr(event_context, "_event_id_stack", None)
 
 __all__ = ["AuthFIInterceptor", "AuthFIStepsListener", "AuthFITool", "CrewAIIntegration", "PendingApproval"]
 
