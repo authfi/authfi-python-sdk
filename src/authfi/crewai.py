@@ -90,6 +90,7 @@ try:
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
     raise ImportError("authfi.crewai needs CrewAI with MCP: pip install 'authfi[crewai]'") from exc
 
+_EVENT_STACK: Any
 try:
     from crewai.events.event_context import _event_id_stack as _EVENT_STACK  # pyright: ignore
 except ImportError:  # pragma: no cover - a CrewAI that moved it: only the innermost event is read
