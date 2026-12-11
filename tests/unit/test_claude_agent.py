@@ -574,10 +574,15 @@ STRANGER = {"session.id": "s1", "agent_id": "a9", "gen_ai.conversation.id": "a9"
 TRACES = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 
 
+#: How long a test waits for the proxy to answer an export: httpx's default of 5 s is shorter than a loaded runner
+#: needs to walk a 3 MB body, and a refusal that arrives late is still the refusal under test.
+_EXPORT_TIMEOUT = 60.0
+
+
 async def _send_export(url: str, body: bytes, **headers: str) -> Any:
     import httpx
 
-    async with httpx.AsyncClient() as http:
+    async with httpx.AsyncClient(timeout=_EXPORT_TIMEOUT) as http:
         return await http.post(
             url,
             content=body,
