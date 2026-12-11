@@ -352,7 +352,7 @@ def _spans_made_in_order(run_ids: list[Any], order: list[int]) -> dict[int, dict
         made[position].set_status(Status(StatusCode.ERROR))
         made[position].end()
     by_id = {ls.span_id_of(run_id): position for position, run_id in enumerate(run_ids)}
-    return {by_id[s.context.span_id]: dict(s.attributes or {}) for s in memory.get_finished_spans()}
+    return {by_id[s.get_span_context().span_id]: dict(s.attributes or {}) for s in memory.get_finished_spans()}
 
 
 @pytest.mark.parametrize("order", [[0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]])
