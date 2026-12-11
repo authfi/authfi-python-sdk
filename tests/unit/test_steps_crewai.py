@@ -137,3 +137,77 @@ async def test_a_tool_call_and_a_model_call_name_the_step_that_made_them(
     models = [_step_of(r["headers"]) for r in fake.model_requests()]
     assert len(models) == 2 and models[0] != models[1]
     assert all(exported[m].startswith("chat ") for m in models)
+
+
+# --- which step a call names ----------------------------------------------------------------------------
+
+
+def _listener_with(*open_ids: str) -> tuple[AuthFIStepsListener, dict[str, tuple[str, str]]]:
+    """A listener holding a span for each id, and the (trace id, span id) each one has."""
+    from opentelemetry.sdk.trace import TracerProvider
+
+    listener = AuthFIStepsListener(TracerProvider())
+    ids: dict[str, tuple[str, str]] = {}
+    for event_id in open_ids:
+        span = listener._tracer.start_span(f"execute_tool {event_id}")  # pyright: ignore[reportPrivateUsage]
+        listener._open[event_id] = span  # pyright: ignore[reportPrivateUsage]
+        context = span.get_span_context()
+        ids[event_id] = (format(context.trace_id, "032x"), format(context.span_id, "016x"))
+    return listener, ids
+
+
+def test_the_step_is_the_nearest_event_the_listener_makes_a_span_of() -> None:
+    import contextvars
+
+    from crewai.events.event_context import push_event_scope
+
+    listener, ids = _listener_with("tool-1")
+    already_there: list[bool] = []
+    guard = listener._guard  # pyright: ignore[reportPrivateUsage]
+    real = guard.wait_for
+    guard.wait_for = lambda predicate, timeout=None: already_there.append(predicate()) or real(predicate, timeout)  # type: ignore[method-assign]
+
+    def here() -> Any:
+        push_event_scope("tool-1", "tool_usage_started")
+        push_event_scope("mcp-1", "mcp_connection_started")  # an event that is not a span: look outward
+        return listener.current_step()
+
+    assert contextvars.copy_context().run(here) == ids["tool-1"]
+    assert already_there == [True]  # it waited for no span that will never come
+
+
+async def test_on_an_event_loop_a_span_that_is_not_there_is_not_waited_for() -> None:
+    from crewai.events.event_context import push_event_scope
+
+    listener, _ = _listener_with()
+    waited: list[bool] = []
+    guard = listener._guard  # pyright: ignore[reportPrivateUsage]
+    real = guard.wait_for
+    guard.wait_for = lambda *a, **k: waited.append(True) or real(*a, **k)  # type: ignore[method-assign]
+    push_event_scope("tool-2", "tool_usage_started")
+
+    assert listener.current_step() is None
+    assert waited == []  # a wait here would stall the credential's loop
+
+
+def test_a_worker_thread_waits_for_the_span_the_listener_is_about_to_make() -> None:
+    import contextvars
+    import threading
+
+    from crewai.events.event_context import push_event_scope
+
+    listener, ids = _listener_with("tool-3")
+    made = listener._open.pop("tool-3")  # pyright: ignore[reportPrivateUsage]
+    guard = listener._guard  # pyright: ignore[reportPrivateUsage]
+
+    def listener_thread() -> None:
+        with guard:
+            listener._open["tool-3"] = made  # pyright: ignore[reportPrivateUsage]
+            guard.notify_all()
+
+    def worker() -> Any:
+        push_event_scope("tool-3", "tool_usage_started")
+        threading.Timer(0.05, listener_thread).start()
+        return listener.current_step()
+
+    assert contextvars.copy_context().run(worker) == ids["tool-3"]
