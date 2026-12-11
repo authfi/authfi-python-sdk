@@ -267,17 +267,23 @@ def test_tracing_has_no_content_unless_asked(adk: ADKIntegration, monkeypatch: p
 
 
 @pytest.fixture(scope="module")
-def spans() -> Any:
+def spans() -> Iterator[Any]:
+    """An in-memory exporter on the global provider, which is put back after the module: a global provider left set
+    makes every later client in the process (the Anthropic SDK's, for one) trace and send its own traceparent."""
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.util._once import Once
 
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    trace.set_tracer_provider(provider)
-    return exporter
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(trace, "_TRACER_PROVIDER", None)
+        patch.setattr(trace, "_TRACER_PROVIDER_SET_ONCE", Once())
+        trace.set_tracer_provider(provider)
+        yield exporter
 
 
 @pytest.mark.parametrize("capture_content", [False, True])
