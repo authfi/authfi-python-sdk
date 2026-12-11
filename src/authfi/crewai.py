@@ -50,6 +50,7 @@ AuthFI adapters are, and refuse the blocking ``kickoff()`` with a message that s
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import threading
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from contextlib import AbstractAsyncContextManager
@@ -76,6 +77,7 @@ try:
         ToolUsageFinishedEvent,
         ToolUsageStartedEvent,
         crewai_event_bus,
+        event_context,
     )
     from crewai.events.base_events import BaseEvent
     from crewai.llms.hooks.base import BaseInterceptor
@@ -91,6 +93,7 @@ except ImportError as exc:  # pragma: no cover - exercised only without the extr
 from authfi import _steps
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for
 from authfi._holds import Decided, Held, HeldCalls, guard, text_of, wait_for_decision
+from authfi._protocol.ids import Step, register_step_source, step_traceparent
 from authfi.errors import ConfigurationError, GatewayTokenRefused
 from authfi.gateway import AsyncGateway, learn_nonce_from, token_refusal
 from authfi.gateway import PendingApproval as BasePendingApproval
@@ -102,9 +105,17 @@ if TYPE_CHECKING:
 
     from authfi.client import AsyncAuthFI
 
+#: CrewAI's event stack, a private name: a CrewAI that moved it leaves only the innermost event readable.
+_EVENT_STACK: Any = getattr(event_context, "_event_id_stack", None)
+
 __all__ = ["AuthFIInterceptor", "AuthFIStepsListener", "AuthFITool", "CrewAIIntegration", "PendingApproval"]
 
 _T = TypeVar("_T")
+
+#: The step a tool call carried onto the credential's event loop, where CrewAI's own event stack does not reach.
+_CARRIED: contextvars.ContextVar[Step | None] = contextvars.ContextVar("authfi_crewai_step", default=None)
+#: The longest a worker thread waits for the listener to have made the span of the step it is running.
+_SPAN_WAIT = 2.0
 
 #: How long a held call waits for a person, and how often the gateway is asked again.
 APPROVAL_TIMEOUT = 900.0
@@ -205,7 +216,8 @@ class CrewAIIntegration:
         from authfi import otel
 
         provider = otel.register(self.source, capture_content=capture_content, **options)
-        AuthFIStepsListener.attach(provider)
+        listener = AuthFIStepsListener.attach(provider)
+        register_step_source(self.source, listener.current_step)
         return provider
 
 
@@ -349,7 +361,12 @@ class AuthFITool(BaseTool):
 
     @override
     def _run(self, *args: Any, **kwargs: Any) -> Any:
-        return _on_loop(self._loop, self._arun(**kwargs))
+        return _on_loop(self._loop, self._carrying(_current_step(self._gateway), kwargs))
+
+    async def _carrying(self, step: Step | None, kwargs: dict[str, Any]) -> Any:
+        """``_arun`` on the credential's loop; gateway calls made in it name ``step``, the tool's, as theirs."""
+        _CARRIED.set(step)
+        return await self._arun(**kwargs)
 
     @override
     async def _arun(self, *args: Any, **kwargs: Any) -> Any:
@@ -384,6 +401,15 @@ class AuthFITool(BaseTool):
         return await self._held.send(call, self.name, args, approval_id)
 
 
+def _current_step(gateway: AsyncGateway) -> Step | None:
+    """The step the calling thread is running, as the credential's registered source names it."""
+    stepped = step_traceparent(gateway.source)
+    if stepped is None:
+        return None
+    _, trace_id, span_id, _ = stepped.split("-")
+    return trace_id, span_id
+
+
 async def _call_tool(gateway: AsyncGateway, name: str, args: dict[str, Any]) -> Any:
     async with (
         streamablehttp_client(gateway.mcp_url, httpx_client_factory=_client_factory(gateway)) as (read, write, _),
@@ -394,6 +420,27 @@ async def _call_tool(gateway: AsyncGateway, name: str, args: dict[str, Any]) -> 
 
 
 # --- steps ------------------------------------------------------------------------------------------
+
+
+_SPANNED_EVENTS = (
+    CrewKickoffStartedEvent,
+    AgentExecutionStartedEvent,
+    LLMCallStartedEvent,
+    ToolUsageStartedEvent,
+)
+
+
+def _event_stack() -> tuple[tuple[str, str], ...]:
+    """CrewAI's event stack here as ``(event id, event type)``, innermost last; empty if CrewAI's shape changed.
+
+    The stack is CrewAI's private context variable. When it is gone or no longer holds pairs, no step is named
+    (the gateway call then carries no step) rather than a tool call failing.
+    """
+    try:
+        stack = _EVENT_STACK.get()
+        return tuple((str(event_id), str(kind)) for event_id, kind in stack)
+    except (AttributeError, TypeError, ValueError):
+        return ()
 
 
 class AuthFIStepsListener:
@@ -409,7 +456,10 @@ class AuthFIStepsListener:
     def __init__(self, provider: TracerProvider) -> None:
         self._tracer = provider.get_tracer("authfi.crewai")
         self._open: dict[str, OtelSpan] = {}
-        self._guard = threading.Lock()
+        self._guard = threading.Condition()
+        self._spanned: frozenset[str] = frozenset(
+            cast("str", event_type.model_fields["type"].default) for event_type in _SPANNED_EVENTS
+        )
         self._handlers: list[tuple[type[BaseEvent], Callable[..., None]]] = []
 
     @classmethod
@@ -430,12 +480,42 @@ class AuthFIStepsListener:
         self._handlers = []
         with self._guard:
             leftover, self._open = list(self._open.values()), {}
+            self._guard.notify_all()
         for span in leftover:
             span.end()
         with self._lock:
             for key, value in list(self._attached.items()):
                 if value is self:
                     del self._attached[key]
+
+    def current_step(self) -> Step | None:
+        """The step this thread is executing: the model call or tool CrewAI is running here, as its exported span.
+
+        Walks CrewAI's event stack from the innermost event out to the nearest one this listener makes a span of (a
+        tool, a model call, an agent or the crew). CrewAI delivers an event to the listener from its own thread, so
+        the span of a step that has just begun may not exist yet: a worker thread waits for it, a moment at most. On
+        an event loop it never waits, so the loop is not stalled; a tool resolves its step before it hops onto the
+        loop (:data:`_CARRIED`).
+        """
+        carried = _CARRIED.get()
+        if carried is not None:
+            return carried
+        ids = [event_id for event_id, kind in _event_stack() if kind in self._spanned]
+        if not ids:
+            return None
+        try:
+            asyncio.get_running_loop()
+            wait = 0.0
+        except RuntimeError:
+            wait = _SPAN_WAIT
+        with self._guard:
+            if wait:
+                self._guard.wait_for(lambda: ids[-1] in self._open, timeout=wait)
+            span = next((self._open[i] for i in reversed(ids) if i in self._open), None)
+        if span is None:
+            return None
+        context = span.get_span_context()
+        return format(context.trace_id, "032x"), format(context.span_id, "016x")
 
     def _register(self) -> None:
         begin: list[tuple[type[BaseEvent], Callable[[Any], tuple[str, dict[str, str | int]]]]] = [
@@ -476,6 +556,7 @@ class AuthFIStepsListener:
             )
             with self._guard:
                 self._open[event.event_id] = span
+                self._guard.notify_all()
 
         return start
 
