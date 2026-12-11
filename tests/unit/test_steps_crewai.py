@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator, Iterator
 from types import SimpleNamespace
 from typing import Any
@@ -18,6 +19,7 @@ pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
 
 from crewai import Agent, Crew, Process, Task
 
+import authfi.crewai as crewai_module
 from authfi import AgentKey, AsyncAuthFI
 from authfi.crewai import AuthFIStepsListener, CrewAIIntegration, _crew_step
 from tests.fake_gateway import ALLOWED, FakeGateway
@@ -176,38 +178,50 @@ def test_the_step_is_the_nearest_event_the_listener_makes_a_span_of() -> None:
     assert already_there == [True]  # it waited for no span that will never come
 
 
-async def test_on_an_event_loop_a_span_that_is_not_there_is_not_waited_for() -> None:
+async def test_on_an_event_loop_a_span_that_is_not_there_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
     from crewai.events.event_context import push_event_scope
 
     listener, _ = _listener_with()
-    waited: list[bool] = []
-    guard = listener._guard  # pyright: ignore[reportPrivateUsage]
-    real = guard.wait_for
-    guard.wait_for = lambda *a, **k: waited.append(True) or real(*a, **k)  # type: ignore[method-assign]
+    monkeypatch.setattr(crewai_module, "_SPAN_WAIT", 30.0)
     push_event_scope("tool-2", "tool_usage_started")
 
+    started = time.monotonic()
     assert listener.current_step() is None
-    assert waited == []  # a wait here would stall the credential's loop
+    assert time.monotonic() - started < 10.0  # a wait here would stall the credential's loop for 30 s
 
 
-def test_a_worker_thread_waits_for_the_span_the_listener_is_about_to_make() -> None:
+def test_a_worker_thread_waits_for_the_span_the_listener_is_about_to_make(monkeypatch: pytest.MonkeyPatch) -> None:
     import contextvars
     import threading
 
     from crewai.events.event_context import push_event_scope
 
-    listener, ids = _listener_with("tool-3")
-    made = listener._open.pop("tool-3")  # pyright: ignore[reportPrivateUsage]
-    guard = listener._guard  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(crewai_module, "_SPAN_WAIT", 30.0)
+    listener, _ = _listener_with()
+    start = listener._starter(lambda event: ("execute_tool tool-3", {}))  # pyright: ignore[reportPrivateUsage]
+    event = SimpleNamespace(event_id="tool-3", parent_event_id=None, timestamp=None)
 
     def listener_thread() -> None:
-        with guard:
-            listener._open["tool-3"] = made  # pyright: ignore[reportPrivateUsage]
-            guard.notify_all()
+        start(None, event)  # the listener's own handler: it makes the span and wakes the waiting worker
 
     def worker() -> Any:
         push_event_scope("tool-3", "tool_usage_started")
         threading.Timer(0.05, listener_thread).start()
         return listener.current_step()
 
-    assert contextvars.copy_context().run(worker) == ids["tool-3"]
+    started = time.monotonic()
+    made = listener._open  # pyright: ignore[reportPrivateUsage]
+    step = contextvars.copy_context().run(worker)
+    context = made["tool-3"].get_span_context()
+    assert step == (format(context.trace_id, "032x"), format(context.span_id, "016x"))
+    assert time.monotonic() - started < 10.0  # woken by the span arriving, not by the 30 s timeout running out
+
+
+@pytest.mark.parametrize("stack", [None, [("only-one-thing",)], 7])
+def test_a_changed_event_stack_names_no_step_and_never_raises(monkeypatch: pytest.MonkeyPatch, stack: Any) -> None:
+    from contextvars import ContextVar
+
+    listener, _ = _listener_with("tool-4")
+    monkeypatch.setattr(crewai_module, "_EVENT_STACK", None if stack is None else ContextVar("s", default=stack))
+
+    assert listener.current_step() is None

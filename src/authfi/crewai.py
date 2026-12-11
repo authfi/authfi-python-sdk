@@ -80,7 +80,6 @@ try:
         event_context,
     )
     from crewai.events.base_events import BaseEvent
-    from crewai.events.event_context import get_current_parent_id
     from crewai.llms.hooks.base import BaseInterceptor
     from crewai.tools import BaseTool
     from crewai.utilities.pydantic_schema_utils import create_model_from_schema
@@ -432,11 +431,16 @@ _SPANNED_EVENTS = (
 
 
 def _event_stack() -> tuple[tuple[str, str], ...]:
-    """CrewAI's event stack here as ``(event id, event type)``, innermost last."""
-    if _EVENT_STACK is not None:
-        return cast("tuple[tuple[str, str], ...]", _EVENT_STACK.get())
-    innermost = get_current_parent_id()
-    return ((innermost, ""),) if innermost is not None else ()
+    """CrewAI's event stack here as ``(event id, event type)``, innermost last; empty if CrewAI's shape changed.
+
+    The stack is CrewAI's private context variable. When it is gone or no longer holds pairs, no step is named
+    (the gateway call then carries no step) rather than a tool call failing.
+    """
+    try:
+        stack = _EVENT_STACK.get()
+        return tuple((str(event_id), str(kind)) for event_id, kind in stack)
+    except (AttributeError, TypeError, ValueError):
+        return ()
 
 
 class AuthFIStepsListener:
