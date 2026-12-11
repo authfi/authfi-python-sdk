@@ -318,7 +318,7 @@ class StepStructure(SpanProcessor):
 def _node_attempt(span: Span) -> int | None:
     """The attempt of a LangGraph node run, counted where the node runs, for the span made for it; else ``None``."""
     context = span.get_span_context()
-    return _langsmith_steps.attempt_of(context.span_id) if context is not None else None
+    return _langsmith_steps.attempt_of(context.span_id)
 
 
 def _ids(span: ReadableSpan) -> tuple[str, str]:
