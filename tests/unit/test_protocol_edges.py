@@ -82,14 +82,21 @@ def test_opentelemetry_context_is_propagated_when_installed(monkeypatch: pytest.
     assert headers["tracestate"] == "vendor=1"
 
 
-def test_opentelemetry_with_no_active_context_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_opentelemetry_with_no_active_context_sends_no_traceparent(monkeypatch: pytest.MonkeyPatch) -> None:
     propagate = types.ModuleType("opentelemetry.propagate")
     propagate.inject = lambda carrier: None  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "opentelemetry", types.ModuleType("opentelemetry"))
     monkeypatch.setitem(sys.modules, "opentelemetry.propagate", propagate)
     headers: dict[str, str] = {}
     ids.inject_traceparent(headers)
-    assert ids.trace_id_of(headers["traceparent"]) is not None
+    assert headers == {}
+
+
+def test_without_opentelemetry_no_traceparent_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "opentelemetry.propagate", None)  # an import of it raises ImportError
+    headers: dict[str, str] = {}
+    ids.inject_traceparent(headers)
+    assert headers == {}
 
 
 def test_client_auth_built_by_hand_without_its_credential() -> None:

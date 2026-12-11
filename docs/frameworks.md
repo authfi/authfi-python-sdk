@@ -181,7 +181,7 @@ step, so a call made inside it names the sub-agent and the parent's own calls na
 apart from its nodes by LangGraph's `langgraph_checkpoint_ns`, never by the name of a tool.
 
 **Tools.** `tools()` lists the gateway's MCP tools under the gateway's names (`<server>__<tool>`).
-Every call carries the agent's current token, an `X-Request-Id` and a `traceparent`. A tool the
+Every call carries the agent's current token, an `X-Request-Id` and, from a step, a `traceparent`. A tool the
 gateway marks `never_allowed` for this agent is left out (`include_never_allowed=True` keeps it);
 the gateway still decides each call. There is one MCP client per integration.
 

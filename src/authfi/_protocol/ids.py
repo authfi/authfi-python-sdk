@@ -125,12 +125,6 @@ class IdempotencyLedger:
             self._keys.pop(call, None)
 
 
-def _fresh_traceparent() -> str:
-    trace = os.urandom(16).hex()
-    span = os.urandom(8).hex()
-    return f"00-{trace}-{span}-00"
-
-
 def register_step_source(owner: object, source: StepSource) -> None:
     """Have ``source`` name the step for gateway calls made with ``owner``, the credential its steps are exported for.
 
@@ -215,10 +209,10 @@ def step_traceparent(owner: object | None = None) -> str | None:
 
 
 def inject_traceparent(headers: MutableMapping[str, str], owner: object | None = None) -> None:
-    """Set ``traceparent`` (and ``tracestate``): the step executing, else a fresh unsampled value.
+    """Set ``traceparent`` (and ``tracestate``) from the step executing or the active span; with neither, set none.
 
     The step is the one ``owner``'s registered source names, else the active OpenTelemetry span. A header already
-    in ``headers`` is kept.
+    in ``headers`` is kept. A made-up value is never sent: the gateway reads a trace id as the boundary of a run.
     """
     if "traceparent" in {k.lower() for k in headers}:
         return
@@ -229,15 +223,12 @@ def inject_traceparent(headers: MutableMapping[str, str], owner: object | None =
     try:
         propagate = importlib.import_module("opentelemetry.propagate")
     except ImportError:
-        headers["traceparent"] = _fresh_traceparent()
         return
     inject: Callable[[dict[str, str]], None] = propagate.inject
     carrier: dict[str, str] = {}
     inject(carrier)
     if "traceparent" in carrier:
         headers.update(carrier)
-    else:
-        headers["traceparent"] = _fresh_traceparent()
 
 
 def trace_id_of(traceparent: str | None) -> str | None:

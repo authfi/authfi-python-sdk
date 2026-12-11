@@ -184,7 +184,7 @@ def test_the_client_sends_the_credential_ids_and_no_redirects(
     sent = server.seen[0]
     assert sent.headers["authorization"].startswith("Bearer ")
     assert sent.headers["x-request-id"].startswith("run-")  # the agent's run, then the call's number
-    assert "traceparent" in sent.headers
+    assert "traceparent" not in sent.headers  # no step and no span: none is made up
     assert sent.headers["user-agent"].startswith("authfi-python/")
     assert client.get(platform.issuer + "/elsewhere").status_code == 302  # not followed
     with pytest.raises(ConfigurationError):
