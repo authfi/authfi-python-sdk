@@ -110,3 +110,30 @@ def test_a_tool_step_names_the_tool() -> None:
     _, attrs = _tool_step(SimpleNamespace(tool_name=ALLOWED))
 
     assert (attrs["authfi.step.kind"], attrs["authfi.step.summary"]) == ("tool", f"Called {ALLOWED}")
+
+
+def _step_of(headers: dict[str, str]) -> tuple[str, str]:
+    """``(trace id, span id)`` of a request's ``traceparent``."""
+    _, trace_id, span_id, _ = headers["traceparent"].split("-")
+    return trace_id, span_id
+
+
+async def test_a_tool_call_and_a_model_call_name_the_step_that_made_them(
+    fake: FakeGateway, integration: CrewAIIntegration
+) -> None:
+    tools = await integration.tools()
+    fake.model_script += [
+        [{"type": "tool_use", "name": ALLOWED, "input": {"repoName": "pallets/flask"}}],
+        [{"type": "text", "text": "Read it."}],
+    ]
+    crew = crew_of(integration)
+    crew.agents[0].tools = list(tools)
+
+    spans = await kickoff(fake, integration, crew)
+
+    exported = {(s["trace_id"], s["span_id"]): s["name"] for s in spans}
+    (call,) = [_step_of(headers) for headers, _ in fake.tool_requests()]
+    assert exported[call].startswith("execute_tool ")  # CrewAI cleans the tool's name in its event
+    models = [_step_of(r["headers"]) for r in fake.model_requests()]
+    assert len(models) == 2 and models[0] != models[1]
+    assert all(exported[m].startswith("chat ") for m in models)
