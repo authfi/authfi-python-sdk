@@ -673,7 +673,9 @@ async def test_a_call_made_when_steps_are_not_exported_names_no_step(
         assert "traceparent" not in headers
 
 
-async def test_a_model_call_outside_any_step_carries_no_traceparent(fake: FakeGateway, integration: OpenAIAgentsIntegration) -> None:
+async def test_a_model_call_outside_any_step_carries_no_traceparent(
+    fake: FakeGateway, integration: OpenAIAgentsIntegration
+) -> None:
     pytest.importorskip("opentelemetry.sdk")
     pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
     from opentelemetry.sdk.trace import TracerProvider
