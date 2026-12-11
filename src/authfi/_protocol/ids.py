@@ -8,7 +8,7 @@
 - ``traceparent`` names the framework step executing when the call is made. A framework whose tracer is not
   OpenTelemetry context registers a step source (:func:`register_step_source`) for the credential it exports
   steps for; the active OpenTelemetry span is the step otherwise (when ``opentelemetry-api`` is installed), and with
-  no step active the value is fresh with the sampled flag off. A header the caller already set is kept.
+  no step active no ``traceparent`` is sent. A header the caller already set is kept.
 """
 
 from __future__ import annotations

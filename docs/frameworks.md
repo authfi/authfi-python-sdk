@@ -93,7 +93,7 @@ options = await af.claude_agent().options(model="claude-haiku-5-5", export_steps
   each span as the token's agent's, whatever the payload says. A gateway call (a tool call, a model call, a cloud
   credential request) carries the `traceparent` of the step executing when it is made: the trace id and span id
   of that step as it is exported, so the gateway's record of the call names the step that made it. With no step
-  executing, or when steps are not exported, the value is fresh with the sampled flag off.
+  executing, or when steps are not exported, and no OpenTelemetry span is active, no `traceparent` is sent.
   OpenAI Agents: the call is the `chat` or `execute_tool` span the SDK's span became. ADK: the active
   OpenTelemetry span. LangChain and LangGraph: the run's span; its span id is the last eight bytes of the run's
   UUID, set when the run starts, because LangSmith otherwise makes the span after the call (a root run also does
