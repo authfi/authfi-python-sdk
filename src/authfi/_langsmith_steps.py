@@ -39,6 +39,7 @@ __all__ = [
     "MODEL_RUN",
     "TESTED",
     "agent_name_of",
+    "attempt_of",
     "current_step",
     "observe_model_runs",
     "span_id_of",
@@ -54,12 +55,18 @@ MODEL_RUN: ContextVar[uuid.UUID | None] = ContextVar("authfi_model_run", default
 _observing = threading.Lock()
 _observed = False
 
+#: Errors a node run ends with that are not a failure: it paused for a person, or handed control on.
+_NOT_FAILURES = frozenset({"GraphInterrupt", "NodeInterrupt", "ParentCommand", "GraphBubbleUp"})
 #: LangGraph's separator between the segments of a checkpoint namespace (``node:task|node:task``).
 _NS_SEP = "|"
 #: How many graph runs are remembered until their span is made, and how many open chain runs are tracked.
 _MAX_RUNS = 8192
 
 _runs_lock = threading.Lock()
+#: A graph node's task (its checkpoint namespace) -> (attempt of its latest start, whether that attempt failed).
+_node_attempts: OrderedDict[str, tuple[int, bool]] = OrderedDict()
+#: Node run span id -> the attempt that run was, for the node runs of tasks that LangGraph started.
+_attempts: OrderedDict[int, int] = OrderedDict()
 #: Chain runs that have started and not ended: run id -> (checkpoint namespace, name).
 _open_chains: OrderedDict[uuid.UUID, tuple[str, str]] = OrderedDict()
 #: Runs that are a LangGraph graph (an agent): run id -> the graph's name.
@@ -77,7 +84,17 @@ def agent_name_of(run_id: uuid.UUID) -> str | None:
         return _graph_runs.get(run_id)
 
 
-def _bound(table: OrderedDict[uuid.UUID, Any]) -> None:
+def attempt_of(span_id: int) -> int | None:
+    """The attempt (1, then 2 after a failure of the same task, and so on) of the node run a span id was made for.
+
+    Counted where LangGraph runs the node, in order, so it does not depend on when the OpenTelemetry bridge's
+    background thread gets to the run. ``None`` when the span is not a node run this process saw start.
+    """
+    with _runs_lock:
+        return _attempts.get(span_id)
+
+
+def _bound(table: OrderedDict[Any, Any]) -> None:
     while len(table) > _MAX_RUNS:
         table.popitem(last=False)
 
@@ -94,6 +111,14 @@ def _chain_started(run_id: uuid.UUID, parent_run_id: uuid.UUID | None, name: str
     with _runs_lock:
         _open_chains[run_id] = (ns, name or "")
         _bound(_open_chains)
+        if ns and meta.get("langgraph_node") is not None and meta.get("langgraph_node") == name:
+            latest = _node_attempts.get(ns)
+            attempt = latest[0] + 1 if latest is not None and latest[1] else 1
+            _node_attempts[ns] = (attempt, False)
+            _node_attempts.move_to_end(ns)
+            _attempts[span_id_of(run_id)] = attempt
+            _bound(_node_attempts)
+            _bound(_attempts)
         if parent_run_id is None or meta.get("langgraph_node") is None or meta.get("langgraph_node") != name:
             return
         parent = _open_chains.get(parent_run_id)
@@ -102,9 +127,14 @@ def _chain_started(run_id: uuid.UUID, parent_run_id: uuid.UUID | None, name: str
             _bound(_graph_runs)
 
 
-def _chain_ended(run_id: uuid.UUID) -> None:
+def _chain_ended(run_id: uuid.UUID, error: BaseException | None = None) -> None:
+    """Forget an open chain run; a node run that failed (not one that paused) makes its task's next start a retry."""
     with _runs_lock:
-        _open_chains.pop(run_id, None)
+        opened = _open_chains.pop(run_id, None)
+        if error is not None and opened is not None and type(error).__name__ not in _NOT_FAILURES:
+            latest = _node_attempts.get(opened[0])
+            if latest is not None and _attempts.get(span_id_of(run_id)) == latest[0]:
+                _node_attempts[opened[0]] = (latest[0], True)
 
 
 def current_step() -> Step | None:
@@ -163,7 +193,7 @@ def observe_model_runs() -> None:
             _chain_ended(run_id)
 
         def on_chain_error(self, error: BaseException, *, run_id: uuid.UUID, **kwargs: Any) -> None:
-            _chain_ended(run_id)
+            _chain_ended(run_id, error)
 
     with _observing:
         if _observed:
