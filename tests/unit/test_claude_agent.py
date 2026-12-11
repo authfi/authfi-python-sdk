@@ -723,6 +723,73 @@ def _many_spans(count: int, *, field: bytes = b"") -> bytes:
     return b"\x0a" + _length(len(scope_spans)) + scope_spans  # ExportTraceServiceRequest.resource_spans
 
 
+class _Refusal:
+    """What an export's refusal did: the messages made of it, and the fields its wire walk read."""
+
+    def __init__(self) -> None:
+        self.made = 0
+        self.walked: list[int] = []
+        self.decoded: list[int] = []
+
+
+def _watch_refusals(monkeypatch: pytest.MonkeyPatch) -> _Refusal:
+    """Count what the rewrite does with an export, so a refusal is proved by what it did and not by how long it took.
+
+    A request message is made only after the shape check, and the wire walk reads at most its field budget (one over
+    it, the field that refuses). Decompression is asked for at most one byte over the decoded cap.
+    """
+    import zlib
+    from types import SimpleNamespace
+
+    from opentelemetry.proto.collector.trace.v1 import trace_service_pb2
+
+    from authfi import _claude_steps
+
+    seen = _Refusal()
+    real = trace_service_pb2.ExportTraceServiceRequest
+    walk = _claude_steps._fields  # pyright: ignore[reportPrivateUsage]
+
+    class Counting:
+        """The request type, counting every message made of it; the walk only needs its schema."""
+
+        DESCRIPTOR = real.DESCRIPTOR
+
+        def __new__(cls) -> Any:
+            seen.made += 1
+            return real()
+
+    def counting_walk(buf: bytes, start: int, end: int, budget: list[int]) -> list[tuple[int, int, int]]:
+        try:
+            return walk(buf, start, end, budget)
+        finally:
+            seen.walked.append(_claude_steps.MAX_FIELDS - budget[0])  # fields read so far, over the whole walk
+
+    class Reader:
+        """A decompressor that records how much each call made."""
+
+        def __init__(self, wbits: int) -> None:
+            self._inner = zlib.decompressobj(wbits)
+
+        @property
+        def eof(self) -> bool:
+            return self._inner.eof
+
+        def decompress(self, data: bytes, max_length: int = 0) -> bytes:
+            out = self._inner.decompress(data, max_length)
+            seen.decoded.append(len(out))
+            return out
+
+    def decompressobj(wbits: int = zlib.MAX_WBITS) -> Reader:
+        return Reader(wbits)
+
+    monkeypatch.setattr(trace_service_pb2, "ExportTraceServiceRequest", Counting)
+    monkeypatch.setattr(_claude_steps, "_fields", counting_walk)
+    monkeypatch.setattr(
+        _claude_steps, "zlib", SimpleNamespace(decompressobj=decompressobj, error=zlib.error, MAX_WBITS=zlib.MAX_WBITS)
+    )
+    return seen
+
+
 async def _responsive_while(work: Any) -> float:
     """The longest the event loop went without running while ``work`` was awaited."""
     import asyncio
@@ -750,15 +817,18 @@ async def _responsive_while(work: Any) -> float:
 
 
 async def test_a_compression_bomb_is_refused_413_and_the_loop_stays_responsive(
-    fake: FakeGateway, claude: ClaudeAgentIntegration
+    fake: FakeGateway, claude: ClaudeAgentIntegration, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import gzip
 
     # about 100 MB of empty spans, a few hundred kilobytes compressed: far past the decoded cap, under the body cap
     bomb = gzip.compress(b"\x12\x00" * 50_000_000, compresslevel=9)
     assert len(bomb) < 1024 * 1024
+    from authfi import _claude_steps
+
     options = await claude.options(model="claude-haiku-5-5", export_steps=True)
     answers: list[Any] = []
+    seen = _watch_refusals(monkeypatch)
 
     async def send() -> None:
         answers.append(await _send_export(dict(options.env)[TRACES], bomb, **{"Content-Encoding": "gzip"}))
@@ -767,7 +837,10 @@ async def test_a_compression_bomb_is_refused_413_and_the_loop_stays_responsive(
 
     assert answers[0].status_code == 413
     assert not _received(fake)
-    assert longest < 0.5
+    assert seen.made == 0 and not seen.walked  # refused while decoding, before the export was read at all
+    # Decompression was never asked for more than the cap and one byte, so the 100 MB it holds was never made.
+    assert seen.decoded and max(seen.decoded) == _claude_steps.MAX_DECODED + 1
+    assert longest < 5.0  # the work stays off the event loop; ten times what an idle runner needs
 
 
 async def test_an_export_with_millions_of_spans_is_refused_before_a_message_is_made(
@@ -775,35 +848,12 @@ async def test_an_export_with_millions_of_spans_is_refused_before_a_message_is_m
 ) -> None:
     import gzip
 
-    from opentelemetry.proto.collector.trace.v1 import trace_service_pb2
-
     from authfi import _claude_steps
 
     options = await claude.options(model="claude-haiku-5-5", export_steps=True)
     packed = _many_spans(1_500_000)  # 3 MB: under every size cap, over the span cap
     answers: list[Any] = []
-    real = trace_service_pb2.ExportTraceServiceRequest
-    made: list[int] = []
-    walked: list[int] = []
-    walk = _claude_steps._fields  # pyright: ignore[reportPrivateUsage]
-
-    class Counting:
-        """The request type, counting every message made of it; the walk only needs its schema."""
-
-        DESCRIPTOR = real.DESCRIPTOR
-
-        def __new__(cls) -> Any:
-            made.append(1)
-            return real()
-
-    def counting_walk(buf: bytes, start: int, end: int, budget: list[int]) -> list[tuple[int, int, int]]:
-        try:
-            return walk(buf, start, end, budget)
-        finally:
-            walked.append(_claude_steps.MAX_FIELDS - budget[0])  # fields read so far, over the whole walk
-
-    monkeypatch.setattr(trace_service_pb2, "ExportTraceServiceRequest", Counting)
-    monkeypatch.setattr(_claude_steps, "_fields", counting_walk)
+    seen = _watch_refusals(monkeypatch)
 
     async def send() -> None:
         answers.append(await _send_export(dict(options.env)[TRACES], packed))
@@ -815,9 +865,9 @@ async def test_an_export_with_millions_of_spans_is_refused_before_a_message_is_m
 
     assert [a.status_code for a in answers] == [413, 413]
     assert not _received(fake)
-    assert made == []  # refused before any message was made of it
+    assert seen.made == 0  # refused before any message was made of it
     # The walk stopped at its field budget, one field over it: it did not read the million and a half spans sent.
-    assert max(walked) == _claude_steps.MAX_FIELDS + 1
+    assert max(seen.walked) == _claude_steps.MAX_FIELDS + 1
     # The loop is not blocked by the work. This is a guard against the work moving onto the loop, not a speed bound:
     # the structural checks above prove the refusal, so the bound is ten times what an idle runner needs.
     assert longest < 5.0
@@ -1114,14 +1164,17 @@ def _nested_depth(levels: int) -> bytes:
 
 
 async def test_millions_of_empty_values_inside_one_attribute_are_refused_and_nothing_is_sent(
-    fake: FakeGateway, claude: ClaudeAgentIntegration
+    fake: FakeGateway, claude: ClaudeAgentIntegration, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import gzip
+
+    from authfi._claude_steps import MAX_FIELDS
 
     options = await claude.options(model="claude-haiku-5-5", export_steps=True)
     plain = _nested_values(1_500_000)  # 3 MB: under the body cap, and one attribute in one span
     packed = gzip.compress(_nested_values(7_000_000), compresslevel=9)  # 14 MB decoded: under the decoded cap too
     answers: list[Any] = []
+    seen = _watch_refusals(monkeypatch)
 
     async def send() -> None:
         answers.append(await _send_export(dict(options.env)[TRACES], plain))
@@ -1131,7 +1184,9 @@ async def test_millions_of_empty_values_inside_one_attribute_are_refused_and_not
 
     assert [a.status_code for a in answers] == [413, 413]
     assert not _received(fake)
-    assert longest < 0.5
+    assert seen.made == 0  # refused before any message was made of either export
+    assert max(seen.walked) == MAX_FIELDS + 1  # each walk stopped at its budget, not at the millions of values
+    assert longest < 5.0  # the work stays off the event loop; ten times what an idle runner needs
 
 
 def test_what_is_nested_in_a_resource_a_scope_an_event_or_a_link_is_walked_too() -> None:
