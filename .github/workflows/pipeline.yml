@@ -99,7 +99,7 @@ jobs:
           - { extras: "adk,otel", tests: "tests/unit/test_adk.py tests/unit/test_adk_agent_security.py" }
           - { extras: "pydantic-ai,otel", tests: "tests/unit/test_pydantic_ai.py" }
           - { extras: "llama-index,otel", tests: "tests/unit/test_llama_index.py" }
-          - { extras: "crewai,otel", tests: "tests/unit/test_crewai.py" }
+          - { extras: "crewai,otel", tests: "tests/unit/test_crewai.py tests/unit/test_steps_crewai.py" }
           - { extras: "otel", tests: "tests/unit/test_otel.py tests/unit/test_tracing.py" }
           - { extras: "fastapi,flask", tests: "tests/unit/test_signin.py" }
     steps:
@@ -126,10 +126,10 @@ jobs:
           python-version: "3.12"
       - run: uv venv
       - run: uv pip install -e ".[crewai,otel]" --group test ruff mypy coverage
-      - run: .venv/bin/ruff check src/authfi/crewai.py tests/unit/test_crewai.py
-      - run: .venv/bin/ruff format --check src/authfi/crewai.py tests/unit/test_crewai.py
+      - run: .venv/bin/ruff check src/authfi/crewai.py tests/unit/test_crewai.py tests/unit/test_steps_crewai.py
+      - run: .venv/bin/ruff format --check src/authfi/crewai.py tests/unit/test_crewai.py tests/unit/test_steps_crewai.py
       - run: .venv/bin/mypy --follow-imports=silent src/authfi/crewai.py tests/unit/test_crewai.py
-      - run: .venv/bin/coverage run --omit=none.py -m pytest -p no:cacheprovider tests/unit/test_crewai.py tests/unit/test_holds.py
+      - run: .venv/bin/coverage run --omit=none.py -m pytest -p no:cacheprovider tests/unit/test_crewai.py tests/unit/test_steps_crewai.py tests/unit/test_holds.py
       - run: .venv/bin/coverage report --include="*/authfi/crewai.py,*/authfi/_holds.py" --fail-under=85
 
   build:
