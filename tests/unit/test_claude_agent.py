@@ -771,13 +771,39 @@ async def test_a_compression_bomb_is_refused_413_and_the_loop_stays_responsive(
 
 
 async def test_an_export_with_millions_of_spans_is_refused_before_a_message_is_made(
-    fake: FakeGateway, claude: ClaudeAgentIntegration
+    fake: FakeGateway, claude: ClaudeAgentIntegration, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import gzip
+
+    from opentelemetry.proto.collector.trace.v1 import trace_service_pb2
+
+    from authfi import _claude_steps
 
     options = await claude.options(model="claude-haiku-5-5", export_steps=True)
     packed = _many_spans(1_500_000)  # 3 MB: under every size cap, over the span cap
     answers: list[Any] = []
+    real = trace_service_pb2.ExportTraceServiceRequest
+    made: list[int] = []
+    walked: list[int] = []
+    walk = _claude_steps._fields  # pyright: ignore[reportPrivateUsage]
+
+    class Counting:
+        """The request type, counting every message made of it; the walk only needs its schema."""
+
+        DESCRIPTOR = real.DESCRIPTOR
+
+        def __new__(cls) -> Any:
+            made.append(1)
+            return real()
+
+    def counting_walk(buf: bytes, start: int, end: int, budget: list[int]) -> list[tuple[int, int, int]]:
+        try:
+            return walk(buf, start, end, budget)
+        finally:
+            walked.append(_claude_steps.MAX_FIELDS - budget[0])  # fields read so far, over the whole walk
+
+    monkeypatch.setattr(trace_service_pb2, "ExportTraceServiceRequest", Counting)
+    monkeypatch.setattr(_claude_steps, "_fields", counting_walk)
 
     async def send() -> None:
         answers.append(await _send_export(dict(options.env)[TRACES], packed))
@@ -789,7 +815,12 @@ async def test_an_export_with_millions_of_spans_is_refused_before_a_message_is_m
 
     assert [a.status_code for a in answers] == [413, 413]
     assert not _received(fake)
-    assert longest < 0.5
+    assert made == []  # refused before any message was made of it
+    # The walk stopped at its field budget, one field over it: it did not read the million and a half spans sent.
+    assert max(walked) == _claude_steps.MAX_FIELDS + 1
+    # The loop is not blocked by the work. This is a guard against the work moving onto the loop, not a speed bound:
+    # the structural checks above prove the refusal, so the bound is ten times what an idle runner needs.
+    assert longest < 5.0
 
 
 async def test_an_export_with_millions_of_fields_in_a_span_is_refused(
