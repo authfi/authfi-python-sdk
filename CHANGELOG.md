@@ -3,6 +3,14 @@
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `authfi claude --use-subscription` keeps the person's own Claude sign-in while Claude Code's model calls go through
+  the AI gateway: its `Authorization` and `anthropic-beta` are forwarded unchanged and the agent's credential is sent in
+  `AuthFI-Authorization`. `ModelProxy` takes `subscription=True` (Anthropic format only).
+
 ## [0.3.0]
 
 ### Added

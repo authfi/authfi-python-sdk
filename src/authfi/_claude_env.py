@@ -20,15 +20,16 @@ ATTRIBUTION_HEADER_SWITCH = "CLAUDE_CODE_ATTRIBUTION_HEADER"
 FIXED_CREDENTIALS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AUTHFI_AGENT_PRIVATE_KEY")
 
 
-def model_env(proxy_url: str, small_model: str) -> dict[str, str]:
+def model_env(proxy_url: str, small_model: str, *, subscription: bool = False) -> dict[str, str]:
     """The settings that send every model call Claude Code makes to the proxy at ``proxy_url``, and nowhere else.
 
     ``small_model`` is the model Claude Code uses for its own background work (titles, summaries). The fixed
     credentials are blanked, non-essential traffic (telemetry, error reports, update checks) is off, so nothing
     goes to Anthropic, and Anthropic's experimental beta headers are not sent: the gateway serves the models the
-    project configures.
+    project configures. With ``subscription`` the experimental betas are left on, since turning them off could drop the
+    OAuth capability the person's own Claude sign-in needs.
     """
-    return {
+    env = {
         **dict.fromkeys(FIXED_CREDENTIALS, ""),
         "ANTHROPIC_BASE_URL": proxy_url,
         "ANTHROPIC_DEFAULT_HAIKU_MODEL": small_model,
@@ -36,3 +37,6 @@ def model_env(proxy_url: str, small_model: str) -> dict[str, str]:
         "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     }
+    if subscription:
+        del env["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"]
+    return env

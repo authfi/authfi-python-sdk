@@ -311,7 +311,7 @@ delegated tokens are `AsyncDelegatedToken`. Cancel the task to stop a wait.
 | `authfi keygen --out PATH [--alg ...] [--kid ...]` | the public JWK and its thumbprint |
 | `authfi token` | the agent's current token |
 | `authfi headers` | `{"Authorization": "Bearer ..."}` as JSON, with `X-Request-Id` from `AUTHFI_RUN_ID` |
-| `authfi claude [--model M] [--small-model M] [-- ARGS]` | runs Claude Code, its model calls through the AI gateway as this agent |
+| `authfi claude [--model M] [--small-model M] [--use-subscription] [-- ARGS]` | runs Claude Code, its model calls through the AI gateway as this agent |
 | `authfi run [--format openai\|anthropic] -- TOOL [ARGS]` | runs any coding tool (Codex CLI, OpenCode, ...) the same way |
 
 `token` and `headers` read the environment above. A failure prints nothing on standard output and
@@ -329,6 +329,17 @@ Claude Code also asks for `POST /v1/messages/count_tokens`, `GET /v1/models` (wh
 and `HEAD /api/hello`. The proxy answers each `404` itself and sends nothing on; Claude Code then estimates token
 counts and keeps its own model list. Claude Code runs the key helper `echo authfi-loopback` from `--settings`; it sends
 that value in `Authorization` and `x-api-key`, and the proxy drops both.
+
+### Your own Claude subscription: `--use-subscription`
+
+`authfi claude --use-subscription` keeps the Claude sign-in you made in Claude Code (`/login`) while its model calls
+still go through the AI gateway. Claude Code's `Authorization` token and `anthropic-beta` header reach the gateway
+unchanged; the agent's credential moves from `Authorization` to `AuthFI-Authorization`, with its `DPoP` proof as
+before. No placeholder key helper is set. `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are still blanked and named,
+because a key in the environment would override the sign-in, and Anthropic's experimental betas stay on so the OAuth
+capability is not dropped. A model call without a Bearer token is answered `401` ("sign in to Claude in Claude Code
+first (/login)") and not sent. The command says on stderr that the gateway forwards the token to Anthropic and does not
+keep it.
 
 ### Other coding tools: `authfi run`
 

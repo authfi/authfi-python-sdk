@@ -13,7 +13,9 @@ other method or path, including the other format's routes and the gateway's clou
 error shape of the format. That includes what the program asks for and the gateway's model door does not serve
 (``POST /v1/messages/count_tokens``, ``GET /v1/models``, ``HEAD /api/hello``): they are answered 404 here, which
 Claude Code and the OpenAI-format tools take as "not offered". Whatever credential the caller sends is dropped; the
-gateway sees only this process's.
+gateway sees only this process's. With ``subscription=True`` the caller's own ``Authorization`` (its Claude sign-in) is
+forwarded unchanged and this process's credential goes in ``AuthFI-Authorization``; a call without a Bearer token is
+refused unsent.
 
 When the application exports Claude Code's steps (``export_steps``), a second route relays Claude Code's trace export to
 AuthFI (:meth:`ModelProxy.relay_traces`): the same listener and secret, one fixed target, with a short list of the
@@ -49,10 +51,18 @@ if TYPE_CHECKING:
     from authfi.errors import GatewayTokenRefused
     from authfi.gateway import AsyncGateway
 
-__all__ = ["OPENAI_ROUTES", "ROUTES", "RUN_HEADER", "ModelProxy"]
+__all__ = ["CREDENTIAL_HEADER", "OPENAI_ROUTES", "ROUTES", "RUN_HEADER", "ModelProxy"]
 
 #: The header the gateway names the call's run in.
 RUN_HEADER = "AuthFI-Run-Id"
+
+#: Where the gateway reads the agent's credential in subscription mode, because ``Authorization`` carries the caller's.
+CREDENTIAL_HEADER = "AuthFI-Authorization"
+#: Private to this process: carries the caller's ``Authorization`` from the built request to the request hook.
+_MARKER = "x-authfi-subscription-authorization"
+#: The caller's token in subscription mode: ``Bearer`` and a non-empty value of printable characters.
+_BEARER = re.compile(r"[Bb][Ee][Aa][Rr][Ee][Rr] ([\x21-\x7e]{1,8192})")
+_SIGN_IN = "sign in to Claude in Claude Code first (/login)"
 
 #: The most a request head or body may be; a model request carries the whole conversation, images included.
 _MAX_HEAD = 64 * 1024
@@ -112,7 +122,7 @@ _NOT_FORWARDED = frozenset(
 #: What the caller may not choose: the credential, the proof, and the request id. Its User-Agent is kept: the
 #: gateway records it as the client of the call, and the console should say Claude Code. Its ``traceparent`` is kept
 #: only when it is one (see ``_forward``).
-_CALLERS_OWN = frozenset({"authorization", "x-api-key", "dpop", "cookie", "x-request-id", "traceparent"})
+_CALLERS_OWN = frozenset({"authorization", "x-api-key", "dpop", "cookie", "x-request-id", "traceparent", _MARKER})
 
 #: A tool call in a model answer, whether streamed (``content_block_start``) or whole, in either key order.
 _TOOL_USE = re.compile(
@@ -175,6 +185,8 @@ class ModelProxy:
         on_refused: called with the gateway's refusal of the token, when a model call is answered 401.
         on_run: called with the run the gateway names on an answer.
         api: ``anthropic`` (Claude Code; the default) or ``openai`` (Codex CLI, OpenCode): which calls are forwarded.
+        subscription: forward the caller's own ``Authorization`` (its Claude sign-in) and move this process's
+            credential to ``AuthFI-Authorization``. Only with ``anthropic``.
     """
 
     def __init__(
@@ -184,9 +196,14 @@ class ModelProxy:
         on_refused: Callable[[GatewayTokenRefused], None],
         on_run: Callable[[str], None],
         api: str = "anthropic",
+        subscription: bool = False,
     ) -> None:
         if api not in _FORMAT_ROUTES:
             raise ValueError(f"the model API format is one of {sorted(_FORMAT_ROUTES)}, not {api!r}")
+        if subscription and api != "anthropic":
+            raise ValueError("subscription mode is for the anthropic API format only")
+        self._subscription = subscription
+        self._hooked = False
         self._api = api
         self._routes = _FORMAT_ROUTES[api]
         self._gateway = gateway
@@ -228,10 +245,29 @@ class ModelProxy:
         while len(self._asked_by) > _MAX_ASKED:
             self._asked_by.popitem(last=False)
 
+    def _hook_client(self, client: Any) -> None:
+        """Add the one request hook that applies the caller's ``Authorization`` to a marked request, once."""
+        if self._hooked:
+            return
+        self._hooked = True
+
+        async def on_request(request: Any) -> None:
+            caller = request.headers.pop(_MARKER, None)
+            if caller is None:
+                return
+            credential = request.headers.get("authorization")
+            if credential is not None:
+                request.headers[CREDENTIAL_HEADER] = credential
+            request.headers["Authorization"] = caller
+
+        client.event_hooks["request"].append(on_request)
+
     async def start(self) -> str:
         """Listen, once; returns the base URL to give the model client (``ANTHROPIC_BASE_URL``)."""
         async with self._lock:
             if self._base_url is None:
+                if self._subscription:
+                    self._hook_client(self._gateway.http_client(httpx))
                 server = await asyncio.start_server(self._accept, "127.0.0.1", 0, limit=_MAX_HEAD)
                 port = server.sockets[0].getsockname()[1]
                 self._server = server
@@ -332,15 +368,28 @@ class ModelProxy:
     async def _forward(
         self, writer: asyncio.StreamWriter, method: str, url: str, headers: list[tuple[str, str]], body: bytes
     ) -> None:
+        caller_auth: str | None = None
+        if self._subscription:
+            given = [value for name, value in headers if name.lower() == "authorization"]
+            match = _BEARER.fullmatch(given[0]) if len(given) == 1 else None
+            if match is None:
+                self._gateway.project.logger.info("a model call without a Claude sign-in was refused")
+                await _answer(writer, 401, _SIGN_IN, self._api)
+                return
+            caller_auth = given[0]
         sent = [
             (name, value)
             for name, value in headers
             if name.lower() not in _NOT_FORWARDED and name.lower() not in _CALLERS_OWN
         ]
+        if caller_auth is not None:
+            sent.append((_MARKER, caller_auth))
         step = next((v for n, v in headers if n.lower() == "traceparent" and valid_traceparent(v)), None)
         if step is not None:
             sent.append(("traceparent", step.strip().lower()))
         client: Any = self._gateway.http_client(httpx)
+        if self._subscription:
+            self._hook_client(client)
         request = client.build_request(method, url, headers=sent, content=body)
         request.headers["Accept-Encoding"] = "identity"
         try:
@@ -527,6 +576,7 @@ async def _answer(
     """A refusal this proxy makes itself, in the error shape of the API the caller speaks (no body for HEAD)."""
     reason = {
         400: "Bad Request",
+        401: "Unauthorized",
         404: "Not Found",
         408: "Request Timeout",
         413: "Payload Too Large",
@@ -540,7 +590,15 @@ async def _answer(
         detail = {"message": message, "type": kind, "param": None, "code": "not_found" if status == 404 else None}
         payload: dict[str, Any] = {"error": detail}
     else:
-        kind = "not_found_error" if status == 404 else "invalid_request_error" if caller_error else "api_error"
+        kind = (
+            "authentication_error"
+            if status == 401
+            else "not_found_error"
+            if status == 404
+            else "invalid_request_error"
+            if caller_error
+            else "api_error"
+        )
         payload = {"type": "error", "error": {"type": kind, "message": message}}
     body = json.dumps(payload).encode()
     head = f"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n"

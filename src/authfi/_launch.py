@@ -39,12 +39,18 @@ async def spawn(argv: Sequence[str], env: Mapping[str, str]) -> int:
 
 
 async def serve(
-    base: Mapping[str, str], api: str, say: Callable[[str], None], launch: Callable[[str], Awaitable[int]]
+    base: Mapping[str, str],
+    api: str,
+    say: Callable[[str], None],
+    launch: Callable[[str], Awaitable[int]],
+    *,
+    subscription: bool = False,
 ) -> int:
     """Sign in as the agent ``base`` names, serve its model calls on loopback, and run ``launch(proxy_url)``.
 
     ``api`` is the model API format the program speaks (``anthropic`` or ``openai``). The proxy is closed when
-    ``launch`` returns; a refusal of the agent's token during the run is reported on ``say``.
+    ``launch`` returns; a refusal of the agent's token during the run is reported on ``say``. ``subscription`` is
+    :class:`~authfi._model_proxy.ModelProxy`'s.
     """
     credential = connect_async(base)
     try:
@@ -54,7 +60,13 @@ async def serve(
                 "agent (AUTHFI_AGENT_ID and its device's evidence)"
             )
         refused: list[GatewayTokenRefused] = []
-        proxy = ModelProxy(async_gateway_for(credential), on_refused=refused.append, on_run=lambda _run: None, api=api)
+        proxy = ModelProxy(
+            async_gateway_for(credential),
+            on_refused=refused.append,
+            on_run=lambda _run: None,
+            api=api,
+            subscription=subscription,
+        )
         try:
             code = await launch(await proxy.start())
         finally:

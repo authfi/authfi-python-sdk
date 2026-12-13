@@ -18,9 +18,9 @@
     authfi headers
         {"Authorization": "Bearer ..."} as JSON (an MCP server's headersHelper); with
         AUTHFI_RUN_ID set, X-Request-Id too
-    authfi claude [--model M] [--small-model M] [-- ARGS]
+    authfi claude [--model M] [--small-model M] [--use-subscription] [-- ARGS]
         Claude Code, through the AuthFI gateways as the agent the environment names, with no Anthropic
-        sign-in (see :mod:`authfi.claude_code`)
+        sign-in unless --use-subscription keeps your own (see :mod:`authfi.claude_code`)
     authfi run [--format openai|anthropic] -- TOOL [ARGS]
         any coding tool (Codex CLI, OpenCode, ...), its base URL and key variables set to the same loopback
         proxy (see :mod:`authfi.launcher`)
@@ -99,6 +99,11 @@ def _parser() -> argparse.ArgumentParser:
     claude.add_argument(
         "--small-model", default=claude_code.DEFAULT_MODEL, help="the model Claude Code uses for its background work"
     )
+    claude.add_argument(
+        "--use-subscription",
+        action="store_true",
+        help="keep your own Claude subscription sign-in; the model calls still go through the AuthFI gateway",
+    )
     claude.add_argument("args", nargs=argparse.REMAINDER, help="arguments for claude, after --")
     run = commands.add_parser("run", help="run a coding tool (Codex CLI, OpenCode, ...) through the AuthFI gateways")
     run.add_argument("--format", choices=launcher.FORMATS, default="openai", help="the model API the tool speaks")
@@ -168,7 +173,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "claude":
         passed = list(args.args)
         return claude_code.command(
-            passed[1:] if passed[:1] == ["--"] else passed, model=args.model, small_model=args.small_model
+            passed[1:] if passed[:1] == ["--"] else passed,
+            model=args.model,
+            small_model=args.small_model,
+            **({"subscription": True} if args.use_subscription else {}),
         )
     if args.command == "run":
         passed = list(args.args)
