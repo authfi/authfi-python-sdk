@@ -10,28 +10,44 @@ A key is used only when:
 - an RSA key is at least 2048 bits.
 
 A key that fails is left out and logged; the rest of the set still works.
+
+The post-quantum set (``parse_pq_jwks``) holds only ``AKP`` keys (RFC 9964): ``ML-DSA-44`` and the
+composite ``ML-DSA-44-Ed25519`` (draft-ietf-jose-pq-composite-sigs-07), ``pub`` base64url. The two
+sets never mix: an ``AKP`` key in the classical set is ignored, and a classical key in the PQ set is.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 import types
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from authfi._protocol import pq
 from authfi._protocol.http import DOCUMENT_LIMIT, Flow, HttpRequest, Retry, call
 from authfi.errors import DiscoveryError
 
-__all__ = ["ACCEPTED_ALGS", "KeySet", "PublicKey", "alg_for_jwk", "jwks_flow", "parse_jwks"]
+__all__ = [
+    "ACCEPTED_ALGS",
+    "KeySet",
+    "PublicKey",
+    "alg_for_jwk",
+    "jwks_flow",
+    "parse_jwks",
+    "parse_pq_jwks",
+    "pq_jwks_flow",
+]
 
 #: The algorithms an AuthFI access token may be signed with.
 ACCEPTED_ALGS = frozenset({"RS256", "ES256", "EdDSA"})
 
-_PRIVATE_MEMBERS = ("d", "p", "q", "dp", "dq", "qi", "k")
+_PRIVATE_MEMBERS = ("d", "p", "q", "dp", "dq", "qi", "k", "priv")
 _MIN_RSA_BITS = 2048
 
 _log = logging.getLogger("authfi")
@@ -107,8 +123,50 @@ def _load(jwk: Mapping[str, Any], where: str) -> PublicKey | None:
     return PublicKey(kid=kid, alg=implied, key=key)
 
 
+def _load_pq(jwk: Mapping[str, Any], where: str) -> PublicKey | None:
+    kid = jwk.get("kid")
+    if not isinstance(kid, str) or not kid:
+        _log.warning("ignoring a key with no kid in %s", where)
+        return None
+    if jwk.get("use") not in (None, "sig"):
+        return None
+    leaked = [m for m in _PRIVATE_MEMBERS if m in jwk]
+    if leaked:
+        _log.error("refusing key %s in %s: it carries private member(s) %s", kid, where, ", ".join(leaked))
+        return None
+    alg = jwk.get("alg")
+    if jwk.get("kty") != "AKP" or not isinstance(alg, str) or alg not in pq.PQ_ALGS:
+        _log.warning(
+            "ignoring key %s in %s: %s with alg %r is not a post-quantum key this SDK verifies",
+            kid,
+            where,
+            jwk.get("kty"),
+            alg,
+        )
+        return None
+    pub = jwk.get("pub")
+    try:
+        if not isinstance(pub, str):
+            raise ValueError("no pub")
+        raw = base64.urlsafe_b64decode(pub + "=" * (-len(pub) % 4))
+        key: Any = pq.load_mldsa44(raw) if alg == pq.MLDSA44 else pq.load_composite(raw)
+    except (ValueError, binascii.Error, TypeError) as exc:
+        _log.warning("ignoring key %s in %s: %s", kid, where, exc)
+        return None
+    return PublicKey(kid=kid, alg=alg, key=key)
+
+
+def parse_pq_jwks(doc: object, where: str) -> KeySet:
+    """The usable keys in the post-quantum JWKS document."""
+    return _parse(doc, where, _load_pq)
+
+
 def parse_jwks(doc: object, where: str) -> KeySet:
     """The usable keys in a JWKS document."""
+    return _parse(doc, where, _load)
+
+
+def _parse(doc: object, where: str, load: Callable[[Mapping[str, Any], str], PublicKey | None]) -> KeySet:
     if not isinstance(doc, dict) or not isinstance(doc.get("keys"), list):  # pyright: ignore[reportUnknownMemberType]
         raise DiscoveryError(f"The key set at {where} is not a JWKS document.", code="jwks_invalid")
     entries = cast(list[object], doc["keys"])
@@ -116,14 +174,14 @@ def parse_jwks(doc: object, where: str) -> KeySet:
     for entry in entries:
         if isinstance(entry, dict):
             jwk: dict[str, Any] = entry  # pyright: ignore[reportUnknownVariableType]
-            loaded = _load(jwk, where)
+            loaded = load(jwk, where)
             if loaded is not None:
                 keys[loaded.kid] = loaded
     return KeySet(types.MappingProxyType(keys))
 
 
-def jwks_flow(jwks_uri: str) -> Flow[tuple[KeySet, str | None]]:
-    """Fetch the key set; returns it with the answer's ``Cache-Control``."""
+def jwks_flow(jwks_uri: str, *, post_quantum: bool = False) -> Flow[tuple[KeySet, str | None]]:
+    """Fetch the key set (the post-quantum one when ``post_quantum``); returns it and its ``Cache-Control``."""
     response = yield from call(
         HttpRequest(
             "GET",
@@ -140,4 +198,10 @@ def jwks_flow(jwks_uri: str) -> Flow[tuple[KeySet, str | None]]:
         doc = response.json()
     except (ValueError, UnicodeDecodeError) as exc:
         raise DiscoveryError(f"The key set at {jwks_uri} is not JSON.", code="jwks_invalid") from exc
-    return parse_jwks(doc, jwks_uri), response.header("Cache-Control")
+    keys = parse_pq_jwks(doc, jwks_uri) if post_quantum else parse_jwks(doc, jwks_uri)
+    return keys, response.header("Cache-Control")
+
+
+def pq_jwks_flow(jwks_uri: str) -> Flow[tuple[KeySet, str | None]]:
+    """Fetch the post-quantum key set; returns it with the answer's ``Cache-Control``."""
+    return jwks_flow(jwks_uri, post_quantum=True)

@@ -17,6 +17,7 @@ agent tokens, whose scope is what they were granted.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import types
 from collections.abc import Mapping, Sequence
@@ -24,8 +25,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from authfi._protocol import pq
+from authfi._protocol.jwks import ACCEPTED_ALGS, PublicKey
 from authfi._protocol.urls import FIRST_PARTY_CLIENTS
 from authfi._protocol.verify import (
+    KNOWN_ALGS,
     Unverified,
     VerifyConfig,
     audiences_of,
@@ -35,6 +39,7 @@ from authfi._protocol.verify import (
     verify_signature,
 )
 from authfi.errors import (
+    AuthFIError,
     ConfigurationError,
     InsufficientAuthentication,
     InsufficientPermission,
@@ -294,6 +299,34 @@ def _log_refused(logger: logging.Logger, error: InvalidToken) -> None:
     logger.log(logging.INFO if error.code == "token_missing" else logging.WARNING, "refused a token: %s", error.code)
 
 
+def _pin(algorithms: Sequence[str] | None) -> frozenset[str]:
+    """The algorithms a verifier accepts: the classical three by default, else exactly those named."""
+    if algorithms is None:
+        return ACCEPTED_ALGS
+    if isinstance(algorithms, str):
+        raise ConfigurationError("algorithms is a list of names, for example ['ML-DSA-44-Ed25519']")
+    named = frozenset(algorithms)
+    if not named:
+        raise ConfigurationError(
+            "algorithms is empty: leave it out for the default, or name the algorithms of your API"
+        )
+    unknown = sorted(named - KNOWN_ALGS)
+    if unknown:
+        raise ConfigurationError(
+            f"algorithms names {unknown}, which this SDK does not verify; it verifies {sorted(KNOWN_ALGS)}"
+        )
+    if named & pq.PQ_ALGS and not pq.supported():
+        raise ConfigurationError(
+            "algorithms names a post-quantum algorithm, which needs cryptography built on OpenSSL 3.5 or later "
+            "(cryptography 48.0.1 or later from PyPI)"
+        )
+    return named
+
+
+def _keyset_unavailable(error: AuthFIError) -> InvalidToken:
+    return InvalidToken("token_keyset_unavailable", f"the post-quantum key set could not be read ({error.code})")
+
+
 class _VerifierBase:
     def __init__(
         self,
@@ -302,6 +335,7 @@ class _VerifierBase:
         *,
         expected_tenant_id: str | None,
         leeway: float | None,
+        algorithms: Sequence[str] | None = None,
     ) -> None:
         if leeway is not None and not 0 <= leeway <= 300:
             raise ConfigurationError(f"leeway must be from 0 to 300 seconds, not {leeway!r}")
@@ -315,6 +349,7 @@ class _VerifierBase:
             audiences=check_audiences(project, audience),
             leeway=project.leeway if leeway is None else float(leeway),
             expected_tenant_id=expected_tenant_id,
+            algorithms=_pin(algorithms),
         )
         self._clock = project.clock
         self._log = project.logger
@@ -370,8 +405,9 @@ class TokenVerifier(_VerifierBase):
         *,
         expected_tenant_id: str | None = None,
         leeway: float | None = None,
+        algorithms: Sequence[str] | None = None,
     ) -> None:
-        super().__init__(project, audience, expected_tenant_id=expected_tenant_id, leeway=leeway)
+        super().__init__(project, audience, expected_tenant_id=expected_tenant_id, leeway=leeway, algorithms=algorithms)
         self._project = project
 
     def verify(self, raw: Secret | str) -> AccessToken:
@@ -409,20 +445,29 @@ class TokenVerifier(_VerifierBase):
 
     def _claims(self, raw: str, config: VerifyConfig, *, bearer: bool) -> Mapping[str, Any]:
         try:
-            token: Unverified = inspect_token(raw)
+            token: Unverified = inspect_token(raw, config.algorithms)
             self._project.resolve_api_origin()
             self._check_learned_origin(self._project)
-            claims = verify_signature(token, self._project._key(token.kid))  # pyright: ignore[reportPrivateUsage]
+            claims = verify_signature(token, self._key_for(token))
             check_claims(claims, config, self._clock.time(), bearer=bearer)
         except InvalidToken as error:
             raise self._refused(error) from None
         return claims
 
+    def _key_for(self, token: Unverified) -> PublicKey | None:
+        project = self._project
+        if token.alg not in pq.PQ_ALGS:
+            return project._key(token.kid)  # pyright: ignore[reportPrivateUsage]
+        try:
+            return project._pq_key(token.kid)  # pyright: ignore[reportPrivateUsage]
+        except AuthFIError as error:
+            raise _keyset_unavailable(error) from error
+
     def pinned(self, tenant_id: str) -> TokenVerifier:
         """This verifier, pinned to ``tenant_id``."""
         clone = object.__new__(TokenVerifier)
         clone.__dict__.update(self.__dict__)
-        clone._config = VerifyConfig(self._config.issuer, self._config.audiences, self._config.leeway, tenant_id)
+        clone._config = dataclasses.replace(self._config, expected_tenant_id=tenant_id)
         return clone
 
 
@@ -436,8 +481,9 @@ class AsyncTokenVerifier(_VerifierBase):
         *,
         expected_tenant_id: str | None = None,
         leeway: float | None = None,
+        algorithms: Sequence[str] | None = None,
     ) -> None:
-        super().__init__(project, audience, expected_tenant_id=expected_tenant_id, leeway=leeway)
+        super().__init__(project, audience, expected_tenant_id=expected_tenant_id, leeway=leeway, algorithms=algorithms)
         self._project = project
 
     async def verify(self, raw: Secret | str) -> AccessToken:
@@ -470,21 +516,29 @@ class AsyncTokenVerifier(_VerifierBase):
 
     async def _claims(self, raw: str, config: VerifyConfig, *, bearer: bool) -> Mapping[str, Any]:
         try:
-            token = inspect_token(raw)
+            token = inspect_token(raw, config.algorithms)
             await self._project.resolve_api_origin()
             self._check_learned_origin(self._project)
-            key = await self._project._key(token.kid)  # pyright: ignore[reportPrivateUsage]
-            claims = verify_signature(token, key)
+            claims = verify_signature(token, await self._key_for(token))
             check_claims(claims, config, self._clock.time(), bearer=bearer)
         except InvalidToken as error:
             raise self._refused(error) from None
         return claims
 
+    async def _key_for(self, token: Unverified) -> PublicKey | None:
+        project = self._project
+        if token.alg not in pq.PQ_ALGS:
+            return await project._key(token.kid)  # pyright: ignore[reportPrivateUsage]
+        try:
+            return await project._pq_key(token.kid)  # pyright: ignore[reportPrivateUsage]
+        except AuthFIError as error:
+            raise _keyset_unavailable(error) from error
+
     def pinned(self, tenant_id: str) -> AsyncTokenVerifier:
         """This verifier, pinned to ``tenant_id``."""
         clone = object.__new__(AsyncTokenVerifier)
         clone.__dict__.update(self.__dict__)
-        clone._config = VerifyConfig(self._config.issuer, self._config.audiences, self._config.leeway, tenant_id)
+        clone._config = dataclasses.replace(self._config, expected_tenant_id=tenant_id)
         return clone
 
 

@@ -7,6 +7,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Verify ML-DSA-44 and composite ML-DSA-44-Ed25519 access tokens. `af.verifier(audience, algorithms=[...])` names the
+  algorithms of your API (the classical three by default); the token never chooses. Post-quantum keys are read by
+  `kid` from the post-quantum key set only, a composite passes only when both halves verify, and an unreadable key set
+  refuses the token (`token_keyset_unavailable`). RS256, ES256 and EdDSA verify exactly as before. Requires
+  `cryptography` 48.0.1 or later (OpenSSL 3.5), now the minimum.
 - Steps say what they are. Every framework's `export_steps()` now marks each span with `authfi.step.kind`
   (`agent`, `llm`, `tool`, `retriever`, `handoff`, `guardrail`, `parallel`, `sequential`, `loop`, `callback`, `state`),
   `authfi.step.name`, `authfi.step.group`, `authfi.step.summary` (built from names only), and where they apply

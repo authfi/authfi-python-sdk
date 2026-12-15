@@ -36,3 +36,43 @@ commit = "MCP gateway service 2026-10-20"
 observed = "a tools/list entry with the governance annotation and the scope _meta"
 file = "the MCP gateway service, the tool entry it lists"
 commit = "MCP gateway service 2026-10-20"
+
+["pq/jwks-classical.json"]
+observed = "the shared post-quantum test vectors every AuthFI SDK copies unchanged, exported 2026-12-15"
+file = "the classical key set of the shared vector issuer"
+commit = "shared vector set 2026-12-15; platform signing library with ML-DSA and composite"
+
+["pq/jwks-pq.json"]
+observed = "the shared post-quantum test vectors every AuthFI SDK copies unchanged, exported 2026-12-15"
+file = "the post-quantum key set (AKP: ML-DSA-44 and composite ML-DSA-44-Ed25519) of the shared vector issuer"
+commit = "shared vector set 2026-12-15; platform signing library with ML-DSA and composite"
+
+["pq/kat-acvp-mldsa-keygen.json"]
+observed = "the shared post-quantum test vectors every AuthFI SDK copies unchanged, exported 2026-12-15"
+file = "NIST ACVP ML-DSA keyGen known answers (seed to public key)"
+commit = "shared vector set 2026-12-15; platform signing library with ML-DSA and composite"
+
+["pq/kat-kernel-generated.json"]
+observed = "the shared post-quantum test vectors every AuthFI SDK copies unchanged, exported 2026-12-15"
+file = "seeds, public keys and signatures for ML-DSA-44 and the composite made with the platform signing library"
+commit = "shared vector set 2026-12-15; platform signing library with ML-DSA and composite"
+
+["pq/kat-rfc10073-mldsa44-ed25519.json"]
+observed = "the shared post-quantum test vectors every AuthFI SDK copies unchanged, exported 2026-12-15"
+file = "the RFC 10073 ML-DSA-44-Ed25519 composite known answer"
+commit = "shared vector set 2026-12-15; platform signing library with ML-DSA and composite"
+
+["pq/kat-wycheproof-mldsa44-verify.json"]
+observed = "the shared post-quantum test vectors every AuthFI SDK copies unchanged, exported 2026-12-15"
+file = "C2SP Wycheproof ML-DSA-44 verify cases"
+commit = "shared vector set 2026-12-15; platform signing library with ML-DSA and composite"
+
+["pq/pinning.json"]
+observed = "the shared post-quantum test vectors every AuthFI SDK copies unchanged, exported 2026-12-15"
+file = "per-app algorithm pinning and downgrade cases, plus an RS256 key and token"
+commit = "shared vector set 2026-12-15; platform signing library with ML-DSA and composite"
+
+["pq/tokens.json"]
+observed = "the shared post-quantum test vectors every AuthFI SDK copies unchanged, exported 2026-12-15"
+file = "30 signed access tokens (pure, composite, tampered, wrong key, wrong alg), each marked valid or refused"
+commit = "shared vector set 2026-12-15; platform signing library with ML-DSA and composite"

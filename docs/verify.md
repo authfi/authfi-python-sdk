@@ -37,9 +37,11 @@ applications. Accepting one would let a token meant for AuthFI be replayed at yo
 | Check | Refusal code |
 |---|---|
 | A compact JWS of three parts, at most 16 KiB | `token_malformed` |
-| `alg` is RS256, ES256 or EdDSA (`none` and HMAC are refused before any key lookup) | `token_signature_invalid` |
+| `alg` is RS256, ES256, EdDSA, ML-DSA-44 or ML-DSA-44-Ed25519 (`none`, HMAC and any other spelling are refused before any key lookup) | `token_signature_invalid` |
+| `alg` is one of the algorithms you named for this API (the classical three when you name none) | `token_alg_not_allowed` |
 | `typ` is `at+jwt`: an ID token or another JWT the project signs is not an access token | `token_not_access_token` |
 | `kid` names a published key of that algorithm | `token_key_unknown` |
+| A post-quantum token's key set can be read | `token_keyset_unavailable` |
 | The signature | `token_signature_invalid` |
 | `iss` is the project's issuer exactly | `token_issuer_not_accepted` |
 | `exp` is present and not reached (a token is expired from `exp` plus the leeway) | `token_claims_invalid`, `token_expired` |
@@ -51,6 +53,27 @@ applications. Accepting one would let a token meant for AuthFI be replayed at yo
 The codes are the AuthFI platform's own, so a refusal reads the same in your log and in the
 project's audit records. They are on `InvalidToken.code` and in the log, never in the answer to
 the caller (see below).
+
+## Algorithms
+
+This SDK verifies RS256, ES256, EdDSA, ML-DSA-44 (FIPS 204) and the composite ML-DSA-44-Ed25519. Name your
+API's algorithms; the token never chooses:
+
+```python
+verifier = af.verifier(audience=["api_orders"], algorithms=["ML-DSA-44-Ed25519", "RS256"])
+```
+
+Leave `algorithms` out and only RS256, ES256 and EdDSA pass. Once you name a post-quantum algorithm, only the
+ones you name pass, so name RS256 too while classical tokens still arrive. `none` or an empty list is a
+`ConfigurationError`.
+
+- **ML-DSA-44 and the composite** are found by `kid` in the project's post-quantum key set
+  (`authfi_pq_jwks_uri` in discovery, else `<issuer>/.well-known/jwks-pq.json`), never in the classical one. A
+  composite token passes only when both its ML-DSA-44 half and its Ed25519 half verify, and never against a
+  classical key. If the key set cannot be read the token is refused (`token_keyset_unavailable`).
+- **Requirement.** ML-DSA needs `cryptography` 48.0.1 or later on OpenSSL 3.5 or later, which the PyPI wheels
+  ship. Naming a post-quantum algorithm where the library cannot verify it is a `ConfigurationError`.
+- A refusal carries the code only in the log and on `InvalidToken.code`, as for every other token.
 
 ## The verified token
 

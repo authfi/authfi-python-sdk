@@ -26,9 +26,16 @@ from authfi._compat import LegacyAuthFIMixin, is_legacy_construction, legacy_pro
 from authfi._log import get_logger
 from authfi._protocol.authz import CHECK_PATH, check_request, parse_check
 from authfi._protocol.discovery import ServerMetadata, metadata_flow, ttl_from_headers
-from authfi._protocol.jwks import KeySet, PublicKey, jwks_flow
+from authfi._protocol.jwks import KeySet, PublicKey, jwks_flow, pq_jwks_flow
 from authfi._protocol.retry import RetryPolicy
-from authfi._protocol.urls import FIRST_PARTY_CLIENTS, is_under, origin_of, validate_issuer, validate_origin
+from authfi._protocol.urls import (
+    FIRST_PARTY_CLIENTS,
+    is_under,
+    origin_of,
+    require_endpoint,
+    validate_issuer,
+    validate_origin,
+)
 from authfi._transport import DEFAULT_TIMEOUT, AsyncTransport, SyncTransport, Timeout, user_agent
 from authfi.agents._legacy import key_from_env
 from authfi.agents.agent import AgentAuth, AsyncAgentAuth
@@ -44,6 +51,9 @@ __all__ = ["FIRST_PARTY_CLIENTS", "AsyncAuthFI", "AuthFI", "AuthFIOptions", "Tim
 
 #: An unknown ``kid`` refetches the key set at most once per this many seconds, per issuer.
 KID_REFETCH_INTERVAL = 30.0
+
+#: Where the post-quantum key set is when discovery does not say.
+PQ_JWKS_PATH = "/.well-known/jwks-pq.json"
 _MAX_LEEWAY = 300.0
 
 
@@ -71,6 +81,7 @@ class _Project:
     _api_origin: str | None
     _derived_api_origin: str | None
     _last_kid_refetch: float | None
+    _last_pq_kid_refetch: float | None
     _log: logging.Logger
     _clock: Clock
 
@@ -90,6 +101,7 @@ class _Project:
         self._api_origin = validate_origin(api_origin, "api_origin") if api_origin else None
         self._derived_api_origin = None
         self._last_kid_refetch = None
+        self._last_pq_kid_refetch = None
         given_retries = cast(object, retries)
         if not isinstance(given_retries, int) or isinstance(given_retries, bool) or not 0 <= given_retries <= 5:
             raise ConfigurationError(f"retries must be an integer from 0 to 5, not {given_retries!r}")
@@ -140,19 +152,30 @@ class _Project:
         """The logger every area of this project logs to."""
         return self._log
 
-    def _refetch_due(self, fetched: float | None) -> bool:
+    def _refetch_due(self, fetched: float | None, *, post_quantum: bool = False) -> bool:
         """Whether an unknown ``kid`` may refetch the key set now, and note that it did.
 
         At most one refetch per :data:`KID_REFETCH_INTERVAL`, counted from the last attempt, successful
         or not (``fetched`` is when the cached set was last stored): a key set that answers 500 must
-        not be hit once per forged token.
+        not be hit once per forged token. The classical and the post-quantum sets count separately.
         """
         now = self._clock.monotonic()
-        last = [t for t in (fetched, self._last_kid_refetch) if t is not None]
+        previous = self._last_pq_kid_refetch if post_quantum else self._last_kid_refetch
+        last = [t for t in (fetched, previous) if t is not None]
         if last and now - max(last) < KID_REFETCH_INTERVAL:
             return False
-        self._last_kid_refetch = now
+        if post_quantum:
+            self._last_pq_kid_refetch = now
+        else:
+            self._last_kid_refetch = now
         return True
+
+    def _pq_jwks_uri(self, metadata: ServerMetadata) -> str:
+        """Where the post-quantum key set is: discovery's ``authfi_pq_jwks_uri``, else the well-known path."""
+        named = metadata.raw.get("authfi_pq_jwks_uri")
+        if named is None:
+            return self.issuer.rstrip("/") + PQ_JWKS_PATH
+        return require_endpoint(self.issuer, "authfi_pq_jwks_uri", named)
 
     def _learn(self, metadata: ServerMetadata) -> None:
         endpoint = metadata.backchannel_authentication_endpoint
@@ -329,6 +352,7 @@ class AuthFI(LegacyAuthFIMixin, _Project):
         )
         self._metadata: SyncCache[ServerMetadata] = SyncCache(self._clock, max_entries=1)
         self._jwks: SyncCache[KeySet] = SyncCache(self._clock, max_entries=1)
+        self._pq_jwks: SyncCache[KeySet] = SyncCache(self._clock, max_entries=1)
         self._closables: list[weakref.ref[Any]] = []
         _register(self)
 
@@ -383,6 +407,22 @@ class AuthFI(LegacyAuthFIMixin, _Project):
 
         return self._jwks.get("jwks", fetch, refresh=refresh)
 
+    def _pq_key(self, kid: str) -> PublicKey | None:
+        """The post-quantum key named ``kid``. An unknown kid refetches the set, at most once per 30 s."""
+        key = self._pq_key_set().get(kid)
+        if key is not None:
+            return key
+        if not self._refetch_due(self._pq_jwks.fetched_at("jwks"), post_quantum=True):
+            return None
+        return self._pq_key_set(refresh=True).get(kid)
+
+    def _pq_key_set(self, *, refresh: bool = False) -> KeySet:
+        def fetch() -> tuple[KeySet, float]:
+            keys, cache_control = self._transport.run(pq_jwks_flow(self._pq_jwks_uri(self.metadata())))
+            return keys, self._jwks_ttl or ttl_from_headers(cache_control)
+
+        return self._pq_jwks.get("jwks", fetch, refresh=refresh)
+
     # --- areas -------------------------------------------------------------------------------
 
     def verifier(
@@ -391,13 +431,22 @@ class AuthFI(LegacyAuthFIMixin, _Project):
         *,
         expected_tenant_id: str | None = None,
         leeway: float | None = None,
+        algorithms: Sequence[str] | None = None,
     ) -> TokenVerifier:
         """A verifier for access tokens issued to ``audience`` (your API's client id, or your front ends').
 
         ``audience`` is required and is never AuthFI's own (the issuer, ``<issuer>/gateway/mcp``, the
         console). Set ``expected_tenant_id`` to pin the tenant tokens must name.
+
+        ``algorithms`` names the signature algorithms your API's tokens use, from ``RS256``, ``ES256``,
+        ``EdDSA``, ``ML-DSA-44`` and ``ML-DSA-44-Ed25519``. Leave it out for the classical three. The token
+        never chooses: once you name a post-quantum algorithm only the ones you name pass, so name
+        ``RS256`` too while classical tokens still arrive. A post-quantum name needs OpenSSL 3.5 or later
+        under ``cryptography`` (``ConfigurationError`` otherwise).
         """
-        return TokenVerifier(self, audience, expected_tenant_id=expected_tenant_id, leeway=leeway)
+        return TokenVerifier(
+            self, audience, expected_tenant_id=expected_tenant_id, leeway=leeway, algorithms=algorithms
+        )
 
     def client_credentials(
         self,
@@ -538,6 +587,7 @@ class AuthFI(LegacyAuthFIMixin, _Project):
         self._transport.after_fork()
         self._metadata.after_fork()
         self._jwks.after_fork()
+        self._pq_jwks.after_fork()
 
 
 class AsyncAuthFI(_Project):
@@ -575,6 +625,7 @@ class AsyncAuthFI(_Project):
         )
         self._metadata: AsyncCache[ServerMetadata] = AsyncCache(self._clock, max_entries=1)
         self._jwks: AsyncCache[KeySet] = AsyncCache(self._clock, max_entries=1)
+        self._pq_jwks: AsyncCache[KeySet] = AsyncCache(self._clock, max_entries=1)
         self._closables: list[weakref.ref[Any]] = []
         _register(self)
 
@@ -626,6 +677,23 @@ class AsyncAuthFI(_Project):
 
         return await self._jwks.get("jwks", fetch, refresh=refresh)
 
+    async def _pq_key(self, kid: str) -> PublicKey | None:
+        key = (await self._pq_key_set()).get(kid)
+        if key is not None:
+            return key
+        if not self._refetch_due(self._pq_jwks.fetched_at("jwks"), post_quantum=True):
+            return None
+        return (await self._pq_key_set(refresh=True)).get(kid)
+
+    async def _pq_key_set(self, *, refresh: bool = False) -> KeySet:
+        self._transport.check_loop()
+
+        async def fetch() -> tuple[KeySet, float]:
+            keys, cache_control = await self._transport.run(pq_jwks_flow(self._pq_jwks_uri(await self.metadata())))
+            return keys, ttl_from_headers(cache_control)
+
+        return await self._pq_jwks.get("jwks", fetch, refresh=refresh)
+
     # --- areas -------------------------------------------------------------------------------
 
     def verifier(
@@ -634,9 +702,12 @@ class AsyncAuthFI(_Project):
         *,
         expected_tenant_id: str | None = None,
         leeway: float | None = None,
+        algorithms: Sequence[str] | None = None,
     ) -> AsyncTokenVerifier:
         """See :meth:`AuthFI.verifier`."""
-        return AsyncTokenVerifier(self, audience, expected_tenant_id=expected_tenant_id, leeway=leeway)
+        return AsyncTokenVerifier(
+            self, audience, expected_tenant_id=expected_tenant_id, leeway=leeway, algorithms=algorithms
+        )
 
     def client_credentials(
         self,
@@ -742,3 +813,4 @@ class AsyncAuthFI(_Project):
         self._transport.after_fork()
         self._metadata.after_fork()
         self._jwks.after_fork()
+        self._pq_jwks.after_fork()
