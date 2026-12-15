@@ -554,7 +554,7 @@ requires-dist = [
     { name = "anthropic", marker = "extra == 'llama-index'", specifier = ">=0.75,<2" },
     { name = "claude-agent-sdk", marker = "extra == 'claude-agent'", specifier = ">=0.2.168,<0.3" },
     { name = "crewai", extras = ["anthropic"], marker = "extra == 'crewai'", specifier = ">=1.15,<1.16" },
-    { name = "cryptography", specifier = ">=44" },
+    { name = "cryptography", specifier = ">=48.0.1" },
     { name = "fastapi", marker = "extra == 'fastapi'", specifier = ">=0.115,<1" },
     { name = "flask", marker = "extra == 'flask'", specifier = ">=3.0,<4" },
     { name = "google-adk", marker = "extra == 'adk'", specifier = ">=2.12,<3" },

@@ -4,9 +4,12 @@ Each rule refuses with the kernel's code, so a refusal reads the same in this SD
 platform log and the tenant's audit tape:
 
 1. A compact JWS of three parts, at most 16 KiB; a JWE is refused (``token_malformed``).
-2. ``alg`` is one of RS256, ES256, EdDSA; ``none`` and ``HS*`` are refused before any key lookup
-   (``token_signature_invalid``). The key named by ``kid`` must be a key for that alg
-   (``token_key_unknown``, as the kernel decides it).
+2. ``alg`` is one of RS256, ES256, EdDSA, ML-DSA-44, ML-DSA-44-Ed25519; anything else (``none``,
+   ``HS*``, another spelling) is refused before any key lookup (``token_signature_invalid``). The
+   verifier's pin (:attr:`VerifyConfig.algorithms`, classical by default) decides which of the five
+   pass: the token never chooses (``token_alg_not_allowed``). The key named by ``kid`` must be a key
+   for that alg (``token_key_unknown``, as the kernel decides it). A composite signature verifies
+   only when both halves do.
 3. ``typ`` is ``at+jwt`` or ``application/at+jwt`` (``token_not_access_token``): an ID token, a
    transaction token, a security event or an Actions JWT is not an access token.
 4. ``kid`` is required; ``jku``, ``x5u`` and an embedded ``jwk`` are ignored; an unknown
@@ -26,11 +29,14 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 import jwt
+from cryptography.exceptions import UnsupportedAlgorithm
 
+from authfi._protocol import pq
 from authfi._protocol.jwks import ACCEPTED_ALGS, PublicKey
 from authfi.errors import InvalidToken
 
 __all__ = [
+    "KNOWN_ALGS",
     "MAX_TOKEN_BYTES",
     "Unverified",
     "VerifyConfig",
@@ -42,6 +48,9 @@ __all__ = [
 
 #: The largest token this SDK reads.
 MAX_TOKEN_BYTES = 16 * 1024
+
+#: Every algorithm this SDK can verify; a verifier's pin is a non-empty subset of it.
+KNOWN_ALGS = ACCEPTED_ALGS | pq.PQ_ALGS
 
 _ACCESS_TYPES = frozenset({"at+jwt", "application/at+jwt"})
 _UNDERSTOOD_CRIT: frozenset[str] = frozenset()
@@ -55,6 +64,7 @@ class VerifyConfig:
     audiences: frozenset[str]
     leeway: float
     expected_tenant_id: str | None = None
+    algorithms: frozenset[str] = ACCEPTED_ALGS
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -98,12 +108,18 @@ def _object(segment: str, what: str) -> dict[str, Any]:
     return cast(dict[str, Any], value)
 
 
-def inspect_token(raw: str) -> Unverified:
-    """Check the token's shape and header; returns what the key lookup needs."""
+def inspect_token(raw: str, algorithms: frozenset[str] = ACCEPTED_ALGS) -> Unverified:
+    """Check the token's shape and header; returns what the key lookup needs.
+
+    ``algorithms`` is the verifier's pin. The default is the classical three, so a caller that names
+    nothing never accepts a post-quantum token.
+    """
     header = _object(_segments(raw)[0], "header")
     alg = header.get("alg")
-    if not isinstance(alg, str) or alg not in ACCEPTED_ALGS:
+    if not isinstance(alg, str) or alg not in KNOWN_ALGS:
         raise InvalidToken("token_signature_invalid", f"alg {alg!r} is refused")
+    if alg not in algorithms:
+        raise InvalidToken("token_alg_not_allowed", f"alg {alg!r} is not one this verifier is set to accept")
     typ = header.get("typ")
     if not isinstance(typ, str) or typ.lower() not in _ACCESS_TYPES:
         raise InvalidToken("token_not_access_token", f"typ {typ!r} is not at+jwt")
@@ -129,13 +145,18 @@ def verify_signature(token: Unverified, key: PublicKey | None) -> dict[str, Any]
         raise InvalidToken("token_key_unknown", f"the issuer publishes no key {token.kid!r}")
     if key.alg != token.alg:
         raise InvalidToken("token_key_unknown", f"key {token.kid!r} is not a key for {token.alg}")
+    if key.alg in pq.PQ_ALGS:
+        return _verify_pq(token, key)
     try:
         decoded = jwt.api_jws.PyJWS().decode_complete(token.raw, key=key.key, algorithms=[key.alg])
     except jwt.InvalidSignatureError as exc:
         raise InvalidToken("token_signature_invalid", "the signature does not verify") from exc
     except jwt.PyJWTError as exc:
         raise InvalidToken("token_malformed", "the token could not be decoded") from exc
-    payload = decoded["payload"]
+    return _payload(decoded["payload"])
+
+
+def _payload(payload: bytes) -> dict[str, Any]:
     try:
         value = json.loads(payload)
     except (ValueError, UnicodeDecodeError) as exc:
@@ -143,6 +164,27 @@ def verify_signature(token: Unverified, key: PublicKey | None) -> dict[str, Any]
     if not isinstance(value, dict):
         raise InvalidToken("token_malformed", "its payload is not a JSON object")
     return cast(dict[str, Any], value)
+
+
+def _verify_pq(token: Unverified, key: PublicKey) -> dict[str, Any]:
+    """Verify an ML-DSA-44 or composite token: the signature is over ``header.payload`` with an empty context."""
+    head, body, sig = _segments(token.raw)
+    try:
+        signature = base64.urlsafe_b64decode(sig.encode("ascii") + b"=" * (-len(sig) % 4))
+        payload = base64.urlsafe_b64decode(body.encode("ascii") + b"=" * (-len(body) % 4))
+    except (ValueError, binascii.Error) as exc:
+        raise InvalidToken("token_malformed", "its signature or payload is not base64url") from exc
+    signing_input = f"{head}.{body}".encode("ascii")
+    try:
+        if key.alg == pq.COMPOSITE:
+            valid = pq.verify_composite(key.key, signature, signing_input)
+        else:
+            valid = pq.verify_mldsa44(key.key, signature, signing_input)
+    except (UnsupportedAlgorithm, ValueError) as exc:
+        raise InvalidToken("token_signature_invalid", "this process cannot verify ML-DSA") from exc
+    if not valid:
+        raise InvalidToken("token_signature_invalid", "the signature does not verify")
+    return _payload(payload)
 
 
 def _number(claims: Mapping[str, Any], name: str) -> float | None:

@@ -95,6 +95,9 @@ with their own tokens). Every token is checked for its type, issuer, audience, e
 a refused one gets an opaque 401, and the precise reason goes to your log. Flask is supported as
 `authfi.flask.AuthFIFlask`. See [docs/verify.md](https://github.com/authfi/authfi-python-sdk/blob/main/docs/verify.md).
 
+Algorithms: the verifier checks RS256, ES256, EdDSA, ML-DSA-44 and the composite ML-DSA-44-Ed25519. Name your API's
+with `algorithms=[...]`; leave it out for RS256, ES256 and EdDSA. See [docs/verify.md](https://github.com/authfi/authfi-python-sdk/blob/main/docs/verify.md#algorithms).
+
 ## Call an API as a machine client
 
 ```python
