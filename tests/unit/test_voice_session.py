@@ -163,7 +163,7 @@ def test_an_unbound_token_is_bearer_with_no_proof(key: AgentKey) -> None:
     assert headers["Authorization"].startswith("Bearer ") and "DPoP" not in headers
 
 
-@pytest.mark.parametrize("model", ["", "   ", "x" * 201, "bad\nname"])
+@pytest.mark.parametrize("model", ["", "   ", "x" * 201, "bad\nname", "\u00e9" * 101])
 def test_a_model_the_door_would_refuse_is_refused_before_any_mint(key: AgentKey, model: str) -> None:
     with AgentGateway() as gateway, AuthFI(gateway.issuer) as af:
         with pytest.raises(ConfigurationError):
@@ -175,6 +175,8 @@ def test_the_model_is_encoded_in_the_query(key: AgentKey) -> None:
     with AgentGateway() as gateway, AuthFI(gateway.issuer) as af:
         with af.agent(AGENT, key).gateway().voice_session(model="a b&c=d") as session:
             assert session.url.endswith("?model=a%20b%26c%3Dd")
+        with af.agent(AGENT, key).gateway().voice_session(model="m#1?x+y\u00e9") as session:
+            assert session.url.endswith("?model=m%231%3Fx%2By%C3%A9")
 
 
 def test_a_credential_that_cannot_mint_its_own_has_no_voice_session() -> None:
@@ -207,3 +209,46 @@ async def test_the_asyncio_gateway_has_the_same_sessions(key: AgentKey) -> None:
             renewed = await (await agent_gateway.voice_session(model=MODEL)).renew()
             assert not renewed.closed
     assert len(seen) == 2
+
+
+def _instance_gateway(platform: Any, token_file: Path) -> Any:
+    from tests.unit.test_instance import connect
+
+    return connect(platform, token_file).gateway()
+
+
+def test_an_attested_instance_signs_each_session_with_the_instance_key(tmp_path: Path) -> None:
+    from tests.instance_platform import InstancePlatform
+
+    platform = InstancePlatform()
+    token_file = tmp_path / "token"
+    token_file.write_text(platform.k8s_token())
+    gateway = _instance_gateway(platform, token_file)
+    cached = gateway.source.token()
+    sessions = [gateway.voice_session(model=MODEL) for _ in range(2)]
+    tokens = []
+    for session in sessions:
+        headers = session.headers()
+        token = headers["Authorization"].partition(" ")[2]
+        head = jwt.get_unverified_header(headers["DPoP"])
+        assert thumbprint(head["jwk"]) == jwt.decode(token, options={"verify_signature": False})["cnf"]["jkt"]
+        tokens.append(token)
+        session.close()
+    assert len({*tokens, cached}) == 3  # neither session took the cached token, nor each other's
+
+
+async def test_an_attested_instance_has_the_asyncio_sessions_too(tmp_path: Path) -> None:
+    import authfi
+    from tests.instance_platform import InstancePlatform
+    from tests.unit.test_instance import env_for
+
+    platform = InstancePlatform()
+    token_file = tmp_path / "token"
+    token_file.write_text(platform.k8s_token())
+    credential = authfi.connect_async(env_for(platform, token_file), http_client=platform.async_client())
+    gateway = credential.gateway()
+    cached = await gateway.source.token()
+    async with await gateway.voice_session(model=MODEL) as session:
+        headers = session.headers()
+    assert headers["Authorization"].partition(" ")[2] != cached
+    assert "DPoP" in headers

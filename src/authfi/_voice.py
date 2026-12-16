@@ -17,7 +17,7 @@ from authfi.errors import ConfigurationError, VoiceSessionError
 if TYPE_CHECKING:
     from authfi.agents.agent import _Minted  # pyright: ignore[reportPrivateUsage]
 
-#: The longest model name the Realtime door reads (``maxModelParam`` in authfi-regional-mcp).
+#: The longest model name the Realtime door reads, in bytes (``maxModelParam`` in authfi-regional-mcp).
 MAX_MODEL_LENGTH = 200
 #: A token with less than this many seconds left is not used to open a session: the door ends it at expiry.
 MIN_REMAINING = 30.0
@@ -26,6 +26,8 @@ MIN_REMAINING = 30.0
 def model_query(model: str) -> str:
     """The ``?model=`` query of the Realtime door, refusing a name the door would refuse."""
     name = model.strip()
+    if len(name.encode("utf-8")) > MAX_MODEL_LENGTH:
+        raise ConfigurationError(f"a voice session needs a model name of at most {MAX_MODEL_LENGTH} bytes")
     if not name or len(name) > MAX_MODEL_LENGTH or any(ord(c) < 32 or ord(c) == 127 for c in name):
         raise ConfigurationError(f"a voice session needs a model name of 1 to {MAX_MODEL_LENGTH} printable characters")
     return "?model=" + quote(name, safe="/:")
