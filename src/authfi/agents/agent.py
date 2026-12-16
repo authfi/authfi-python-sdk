@@ -521,6 +521,15 @@ class _AgentResource(TokenSource):
             return self.headers(method, url)
         return None
 
+    def mint_uncached(self) -> _Minted:
+        """A token for this resource minted now and held nowhere else: the cache never sees it."""
+        return self._agent._mint(self._resource)[0]  # pyright: ignore[reportPrivateUsage]
+
+    def headers_with(self, minted: _Minted, method: str, url: str) -> dict[str, str]:
+        """``minted`` to ``url``, with a new proof of its key when it is bound."""
+        check_destination(url, self.send_to)
+        return self._agent._bearing(minted, method, url, self.send_to)  # pyright: ignore[reportPrivateUsage]
+
     def __repr__(self) -> str:
         return f"AgentAuth.for_resource({self._resource!r})"
 
@@ -1905,6 +1914,15 @@ class _AsyncAgentResource(AsyncTokenSource):
         if _dpop.learn_nonce(url, status, www_authenticate, nonce):
             return await self.headers(method, url)
         return None
+
+    async def mint_uncached(self) -> _Minted:
+        """See :meth:`_AgentResource.mint_uncached`."""
+        return (await self._agent._mint(self._resource))[0]  # pyright: ignore[reportPrivateUsage]
+
+    def headers_with(self, minted: _Minted, method: str, url: str) -> dict[str, str]:
+        """See :meth:`_AgentResource.headers_with`."""
+        check_destination(url, self.send_to)
+        return self._agent._bearing(minted, method, url, self.send_to)  # pyright: ignore[reportPrivateUsage]
 
     def __repr__(self) -> str:
         return f"AsyncAgentAuth.for_resource({self._resource!r})"

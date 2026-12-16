@@ -1,0 +1,20 @@
+{
+  "recorded_from": "authfi/authfi-regional-mcp origin/main a06dfb2b: internal/http/models/realtime.go, internal/realtime/codes.go, internal/app/realtime_dpop_ws_test.go; kernel dpop/dpop.go",
+  "route": {"method": "GET", "path": "/gateway/llm/v1/realtime", "query": "model", "model_max_length": 200, "upgrade": "websocket"},
+  "token": {"audience_suffix": "/gateway/llm", "needs_exp": true, "refused_without_exp": {"status": 401, "code": "EREALTIME017"}},
+  "proof": {
+    "scheme": "DPoP", "header": "DPoP", "htm": "GET", "htu": "https door URL, no query, no fragment",
+    "ath": "base64url(sha256(token))", "key_matches": "cnf.jkt", "single_use": true,
+    "refusals": {
+      "missing": "dpop_proof_missing", "method": "dpop_proof_htm_mismatch", "url": "dpop_proof_htu_mismatch",
+      "ath": "dpop_proof_ath_mismatch", "replayed": "dpop_proof_replayed", "key": "dpop_proof_key_mismatch"
+    },
+    "nonce": {"status": 401, "www_authenticate_error": "use_dpop_nonce", "header": "DPoP-Nonce", "retry": "one, with a new proof"}
+  },
+  "close": {
+    "token_expired": {"code": "EREALTIME010", "status": 1008, "client_action": "reconnect with a new token"},
+    "agent_inactive": {"code": "EREALTIME011", "status": 1008},
+    "draining": {"code": "EREALTIME018", "client_action": "reconnect"},
+    "busy": {"code": "EREALTIME016", "http_status": 429}
+  }
+}

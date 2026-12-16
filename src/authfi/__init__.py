@@ -75,6 +75,7 @@ from authfi.errors import (
     TaskNotYours,
     TemporarilyUnavailable,
     TransportError,
+    VoiceSessionError,
     WaitTimeout,
     WebhookVerificationError,
 )
@@ -230,6 +231,7 @@ __all__ = [
     "TransactionToken",
     "TransportError",
     "UserInfo",
+    "VoiceSessionError",
     "WaitTimeout",
     "WebApp",
     "WebhookVerificationError",

@@ -58,6 +58,7 @@ from authfi._protocol.ids import (
 from authfi._protocol.input_source import HEADER as INPUT_SOURCE_HEADER
 from authfi._protocol.input_source import UNTRUSTED, is_model_request, request_is_untrusted
 from authfi._transport import user_agent
+from authfi._voice import AsyncVoiceSession, VoiceSession, model_query
 from authfi.errors import ConfigurationError, GatewayTokenRefused, NotSupportedError, WaitTimeout
 from authfi.tokens import AsyncTokenSource, TokenSource
 
@@ -419,6 +420,11 @@ class _GatewayBase:
         scheme = "ws" if issuer.startswith("http://") else "wss"
         return scheme + "://" + issuer.split("://", 1)[1] + REALTIME_PATH
 
+    @property
+    def realtime_door(self) -> str:
+        """The Realtime door's address as a proof names it (``https://<issuer>/gateway/llm/v1/realtime``), no query."""
+        return self._project.issuer + REALTIME_PATH
+
     def _realtime_source(self, source: object) -> Any:
         """The credential's token for the LLM door; only an agent's own credential can mint one."""
         for_resource = getattr(source, "for_resource", None)
@@ -704,6 +710,21 @@ class Gateway(_GatewayBase):
             dict[str, str], self._realtime_source(self.source).headers("GET", self._project.issuer + REALTIME_PATH)
         )
 
+    def voice_session(self, *, model: str) -> VoiceSession:
+        """Open one voice session's own token: minted now, bound to the agent's key, never shared or cached.
+
+        ``model`` is the provider model the Realtime door is asked for (``openai/gpt-realtime-2.1``). Use the result
+        as a context manager around the WebSocket and open the socket with ``session.url`` and ``session.headers()``.
+        The token is for the LLM door and ends the session at its expiry; a session never reuses another's token, and
+        a reconnect is a new session (``session.renew()``). Only the agent's own credential can mint one.
+        """
+        model_query(model)
+        source = self._realtime_source(self.source)
+        mint = getattr(source, "mint_uncached", None)
+        if not callable(mint):
+            raise NotSupportedError("voice_session", "A voice session needs a credential that can mint its own token.")
+        return VoiceSession(self, source, model, mint())
+
     def await_approval(self, approval_id: str, *, timeout: float = 300.0, poll_interval: float = 3.0) -> str:
         """Wait for a person to decide a held call's approval; the call is then sent again and the gateway decides.
 
@@ -813,6 +834,15 @@ class AsyncGateway(_GatewayBase):
             dict[str, str],
             await self._realtime_source(self.source).headers("GET", self._project.issuer + REALTIME_PATH),
         )
+
+    async def voice_session(self, *, model: str) -> AsyncVoiceSession:
+        """See :meth:`Gateway.voice_session`; the token is minted here, awaited."""
+        model_query(model)
+        source = self._realtime_source(self.source)
+        mint = getattr(source, "mint_uncached", None)
+        if not callable(mint):
+            raise NotSupportedError("voice_session", "A voice session needs a credential that can mint its own token.")
+        return AsyncVoiceSession(self, source, model, await mint())
 
     async def await_approval(self, approval_id: str, *, timeout: float = 300.0, poll_interval: float = 3.0) -> str:
         """Wait for a person to decide a held call's approval; the call is then sent again and the gateway decides.

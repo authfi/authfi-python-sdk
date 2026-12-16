@@ -7,6 +7,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `gateway.voice_session(model=...)`: one fresh, DPoP-bound token per Realtime voice session. It is minted for the LLM door when
+  the session is made, never taken from or put in the token cache, signs the one upgrade, and is dropped at close;
+  `renew()` opens a new session after the door ends one at the token's expiry. `VoiceSessionError` carries
+  `voice_session_closed`, `voice_session_spent` and `voice_session_expired`.
 - Verify ML-DSA-44 and composite ML-DSA-44-Ed25519 access tokens. `af.verifier(audience, algorithms=[...])` names the
   algorithms of your API (the classical three by default); the token never chooses. Post-quantum keys are read by
   `kid` from the post-quantum key set only, a composite passes only when both halves verify, and an unreadable key set
