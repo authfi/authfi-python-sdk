@@ -252,3 +252,12 @@ def test_a_default_verifier_used_first_does_not_hide_the_87_key_from_an_opted_in
     opted = af.verifier(audience=AUDIENCE, accept_ml_dsa_87_agent_tokens=True)
     assert default.verify(shared("mldsa44_valid")).principal.id == "user-1"
     assert opted.verify(token_of("mldsa87_valid")).principal.id == "user-1"
+
+
+def test_a_default_verifier_never_parses_the_87_keys() -> None:
+    af = AuthFI(ISSUER, http_client=serve().client(), clock=FakeClock())
+    default = af.verifier(audience=AUDIENCE, algorithms=["ML-DSA-44"])
+    assert default.verify(shared("mldsa44_valid")).principal.id == "user-1"
+    assert af._pq_jwks.fetched_at("jwks") is not None  # pyright: ignore[reportPrivateUsage]
+    assert af._pq_jwks.fetched_at("jwks-87") is None  # pyright: ignore[reportPrivateUsage]
+    assert af._pq_key("pq-87") is None  # pyright: ignore[reportPrivateUsage]
