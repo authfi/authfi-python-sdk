@@ -336,7 +336,13 @@ class _VerifierBase:
         expected_tenant_id: str | None,
         leeway: float | None,
         algorithms: Sequence[str] | None = None,
+        accept_ml_dsa_87_agent_tokens: bool = False,
     ) -> None:
+        if accept_ml_dsa_87_agent_tokens and not pq.supported_mldsa87():
+            raise ConfigurationError(
+                "accept_ml_dsa_87_agent_tokens needs cryptography built on OpenSSL 3.5 or later "
+                "(cryptography 48.0.1 or later from PyPI)"
+            )
         if leeway is not None and not 0 <= leeway <= 300:
             raise ConfigurationError(f"leeway must be from 0 to 300 seconds, not {leeway!r}")
         if expected_tenant_id is not None and not expected_tenant_id.strip():
@@ -350,6 +356,7 @@ class _VerifierBase:
             leeway=project.leeway if leeway is None else float(leeway),
             expected_tenant_id=expected_tenant_id,
             algorithms=_pin(algorithms),
+            accept_ml_dsa_87=accept_ml_dsa_87_agent_tokens,
         )
         self._clock = project.clock
         self._log = project.logger
@@ -406,8 +413,16 @@ class TokenVerifier(_VerifierBase):
         expected_tenant_id: str | None = None,
         leeway: float | None = None,
         algorithms: Sequence[str] | None = None,
+        accept_ml_dsa_87_agent_tokens: bool = False,
     ) -> None:
-        super().__init__(project, audience, expected_tenant_id=expected_tenant_id, leeway=leeway, algorithms=algorithms)
+        super().__init__(
+            project,
+            audience,
+            expected_tenant_id=expected_tenant_id,
+            leeway=leeway,
+            algorithms=algorithms,
+            accept_ml_dsa_87_agent_tokens=accept_ml_dsa_87_agent_tokens,
+        )
         self._project = project
 
     def verify(self, raw: Secret | str) -> AccessToken:
@@ -445,7 +460,7 @@ class TokenVerifier(_VerifierBase):
 
     def _claims(self, raw: str, config: VerifyConfig, *, bearer: bool) -> Mapping[str, Any]:
         try:
-            token: Unverified = inspect_token(raw, config.algorithms)
+            token: Unverified = inspect_token(raw, config.algorithms, accept_ml_dsa_87=config.accept_ml_dsa_87)
             self._project.resolve_api_origin()
             self._check_learned_origin(self._project)
             claims = verify_signature(token, self._key_for(token))
@@ -456,10 +471,10 @@ class TokenVerifier(_VerifierBase):
 
     def _key_for(self, token: Unverified) -> PublicKey | None:
         project = self._project
-        if token.alg not in pq.PQ_ALGS:
+        if not pq.uses_pq_key_set(token.alg):
             return project._key(token.kid)  # pyright: ignore[reportPrivateUsage]
         try:
-            return project._pq_key(token.kid)  # pyright: ignore[reportPrivateUsage]
+            return project._pq_key(token.kid, ml_dsa_87=self._config.accept_ml_dsa_87)  # pyright: ignore[reportPrivateUsage]
         except AuthFIError as error:
             raise _keyset_unavailable(error) from error
 
@@ -482,8 +497,16 @@ class AsyncTokenVerifier(_VerifierBase):
         expected_tenant_id: str | None = None,
         leeway: float | None = None,
         algorithms: Sequence[str] | None = None,
+        accept_ml_dsa_87_agent_tokens: bool = False,
     ) -> None:
-        super().__init__(project, audience, expected_tenant_id=expected_tenant_id, leeway=leeway, algorithms=algorithms)
+        super().__init__(
+            project,
+            audience,
+            expected_tenant_id=expected_tenant_id,
+            leeway=leeway,
+            algorithms=algorithms,
+            accept_ml_dsa_87_agent_tokens=accept_ml_dsa_87_agent_tokens,
+        )
         self._project = project
 
     async def verify(self, raw: Secret | str) -> AccessToken:
@@ -516,7 +539,7 @@ class AsyncTokenVerifier(_VerifierBase):
 
     async def _claims(self, raw: str, config: VerifyConfig, *, bearer: bool) -> Mapping[str, Any]:
         try:
-            token = inspect_token(raw, config.algorithms)
+            token = inspect_token(raw, config.algorithms, accept_ml_dsa_87=config.accept_ml_dsa_87)
             await self._project.resolve_api_origin()
             self._check_learned_origin(self._project)
             claims = verify_signature(token, await self._key_for(token))
@@ -527,10 +550,10 @@ class AsyncTokenVerifier(_VerifierBase):
 
     async def _key_for(self, token: Unverified) -> PublicKey | None:
         project = self._project
-        if token.alg not in pq.PQ_ALGS:
+        if not pq.uses_pq_key_set(token.alg):
             return await project._key(token.kid)  # pyright: ignore[reportPrivateUsage]
         try:
-            return await project._pq_key(token.kid)  # pyright: ignore[reportPrivateUsage]
+            return await project._pq_key(token.kid, ml_dsa_87=self._config.accept_ml_dsa_87)  # pyright: ignore[reportPrivateUsage]
         except AuthFIError as error:
             raise _keyset_unavailable(error) from error
 

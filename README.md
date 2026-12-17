@@ -96,7 +96,8 @@ a refused one gets an opaque 401, and the precise reason goes to your log. Flask
 `authfi.flask.AuthFIFlask`. See [docs/verify.md](https://github.com/authfi/authfi-python-sdk/blob/main/docs/verify.md).
 
 Algorithms: the verifier checks RS256, ES256, EdDSA, ML-DSA-44 and the composite ML-DSA-44-Ed25519. Name your API's
-with `algorithms=[...]`; leave it out for RS256, ES256 and EdDSA. See [docs/verify.md](https://github.com/authfi/authfi-python-sdk/blob/main/docs/verify.md#algorithms).
+with `algorithms=[...]`; leave it out for RS256, ES256 and EdDSA. Agent tokens signed with the project's ML-DSA-87 key are accepted with
+`accept_ml_dsa_87_agent_tokens=True` (off by default). See [docs/verify.md](https://github.com/authfi/authfi-python-sdk/blob/main/docs/verify.md#algorithms).
 
 ## Call an API as a machine client
 

@@ -54,6 +54,13 @@ KID_REFETCH_INTERVAL = 30.0
 
 #: Where the post-quantum key set is when discovery does not say.
 PQ_JWKS_PATH = "/.well-known/jwks-pq.json"
+
+
+def _pq_slot(ml_dsa_87: bool) -> str:
+    """The cache slot of the post-quantum key set: the one that also reads ML-DSA-87 keys is kept apart."""
+    return "jwks-87" if ml_dsa_87 else "jwks"
+
+
 _MAX_LEEWAY = 300.0
 
 
@@ -352,7 +359,7 @@ class AuthFI(LegacyAuthFIMixin, _Project):
         )
         self._metadata: SyncCache[ServerMetadata] = SyncCache(self._clock, max_entries=1)
         self._jwks: SyncCache[KeySet] = SyncCache(self._clock, max_entries=1)
-        self._pq_jwks: SyncCache[KeySet] = SyncCache(self._clock, max_entries=1)
+        self._pq_jwks: SyncCache[KeySet] = SyncCache(self._clock, max_entries=2)
         self._closables: list[weakref.ref[Any]] = []
         _register(self)
 
@@ -407,21 +414,27 @@ class AuthFI(LegacyAuthFIMixin, _Project):
 
         return self._jwks.get("jwks", fetch, refresh=refresh)
 
-    def _pq_key(self, kid: str) -> PublicKey | None:
-        """The post-quantum key named ``kid``. An unknown kid refetches the set, at most once per 30 s."""
-        key = self._pq_key_set().get(kid)
+    def _pq_key(self, kid: str, *, ml_dsa_87: bool = False) -> PublicKey | None:
+        """The post-quantum key named ``kid``. An unknown kid refetches the set, at most once per 30 s.
+
+        ML-DSA-87 keys are read only when ``ml_dsa_87``; that set is cached apart from the default one.
+        """
+        slot = _pq_slot(ml_dsa_87)
+        key = self._pq_key_set(ml_dsa_87=ml_dsa_87).get(kid)
         if key is not None:
             return key
-        if not self._refetch_due(self._pq_jwks.fetched_at("jwks"), post_quantum=True):
+        if not self._refetch_due(self._pq_jwks.fetched_at(slot), post_quantum=True):
             return None
-        return self._pq_key_set(refresh=True).get(kid)
+        return self._pq_key_set(refresh=True, ml_dsa_87=ml_dsa_87).get(kid)
 
-    def _pq_key_set(self, *, refresh: bool = False) -> KeySet:
+    def _pq_key_set(self, *, refresh: bool = False, ml_dsa_87: bool = False) -> KeySet:
         def fetch() -> tuple[KeySet, float]:
-            keys, cache_control = self._transport.run(pq_jwks_flow(self._pq_jwks_uri(self.metadata())))
+            keys, cache_control = self._transport.run(
+                pq_jwks_flow(self._pq_jwks_uri(self.metadata()), ml_dsa_87=ml_dsa_87)
+            )
             return keys, self._jwks_ttl or ttl_from_headers(cache_control)
 
-        return self._pq_jwks.get("jwks", fetch, refresh=refresh)
+        return self._pq_jwks.get(_pq_slot(ml_dsa_87), fetch, refresh=refresh)
 
     # --- areas -------------------------------------------------------------------------------
 
@@ -432,6 +445,7 @@ class AuthFI(LegacyAuthFIMixin, _Project):
         expected_tenant_id: str | None = None,
         leeway: float | None = None,
         algorithms: Sequence[str] | None = None,
+        accept_ml_dsa_87_agent_tokens: bool = False,
     ) -> TokenVerifier:
         """A verifier for access tokens issued to ``audience`` (your API's client id, or your front ends').
 
@@ -443,9 +457,19 @@ class AuthFI(LegacyAuthFIMixin, _Project):
         never chooses: once you name a post-quantum algorithm only the ones you name pass, so name
         ``RS256`` too while classical tokens still arrive. A post-quantum name needs OpenSSL 3.5 or later
         under ``cryptography`` (``ConfigurationError`` otherwise).
+
+        ``accept_ml_dsa_87_agent_tokens`` (default ``False``) also accepts agent tokens signed with the
+        project's ML-DSA-87 key, read by ``kid`` from the post-quantum key set. It is added to whatever
+        ``algorithms`` names; off, ML-DSA-87 tokens are refused and its keys are never read. It needs the
+        same OpenSSL 3.5 or later (``ConfigurationError`` otherwise).
         """
         return TokenVerifier(
-            self, audience, expected_tenant_id=expected_tenant_id, leeway=leeway, algorithms=algorithms
+            self,
+            audience,
+            expected_tenant_id=expected_tenant_id,
+            leeway=leeway,
+            algorithms=algorithms,
+            accept_ml_dsa_87_agent_tokens=accept_ml_dsa_87_agent_tokens,
         )
 
     def client_credentials(
@@ -625,7 +649,7 @@ class AsyncAuthFI(_Project):
         )
         self._metadata: AsyncCache[ServerMetadata] = AsyncCache(self._clock, max_entries=1)
         self._jwks: AsyncCache[KeySet] = AsyncCache(self._clock, max_entries=1)
-        self._pq_jwks: AsyncCache[KeySet] = AsyncCache(self._clock, max_entries=1)
+        self._pq_jwks: AsyncCache[KeySet] = AsyncCache(self._clock, max_entries=2)
         self._closables: list[weakref.ref[Any]] = []
         _register(self)
 
@@ -677,22 +701,24 @@ class AsyncAuthFI(_Project):
 
         return await self._jwks.get("jwks", fetch, refresh=refresh)
 
-    async def _pq_key(self, kid: str) -> PublicKey | None:
-        key = (await self._pq_key_set()).get(kid)
+    async def _pq_key(self, kid: str, *, ml_dsa_87: bool = False) -> PublicKey | None:
+        key = (await self._pq_key_set(ml_dsa_87=ml_dsa_87)).get(kid)
         if key is not None:
             return key
-        if not self._refetch_due(self._pq_jwks.fetched_at("jwks"), post_quantum=True):
+        if not self._refetch_due(self._pq_jwks.fetched_at(_pq_slot(ml_dsa_87)), post_quantum=True):
             return None
-        return (await self._pq_key_set(refresh=True)).get(kid)
+        return (await self._pq_key_set(refresh=True, ml_dsa_87=ml_dsa_87)).get(kid)
 
-    async def _pq_key_set(self, *, refresh: bool = False) -> KeySet:
+    async def _pq_key_set(self, *, refresh: bool = False, ml_dsa_87: bool = False) -> KeySet:
         self._transport.check_loop()
 
         async def fetch() -> tuple[KeySet, float]:
-            keys, cache_control = await self._transport.run(pq_jwks_flow(self._pq_jwks_uri(await self.metadata())))
+            keys, cache_control = await self._transport.run(
+                pq_jwks_flow(self._pq_jwks_uri(await self.metadata()), ml_dsa_87=ml_dsa_87)
+            )
             return keys, ttl_from_headers(cache_control)
 
-        return await self._pq_jwks.get("jwks", fetch, refresh=refresh)
+        return await self._pq_jwks.get(_pq_slot(ml_dsa_87), fetch, refresh=refresh)
 
     # --- areas -------------------------------------------------------------------------------
 
@@ -703,10 +729,16 @@ class AsyncAuthFI(_Project):
         expected_tenant_id: str | None = None,
         leeway: float | None = None,
         algorithms: Sequence[str] | None = None,
+        accept_ml_dsa_87_agent_tokens: bool = False,
     ) -> AsyncTokenVerifier:
         """See :meth:`AuthFI.verifier`."""
         return AsyncTokenVerifier(
-            self, audience, expected_tenant_id=expected_tenant_id, leeway=leeway, algorithms=algorithms
+            self,
+            audience,
+            expected_tenant_id=expected_tenant_id,
+            leeway=leeway,
+            algorithms=algorithms,
+            accept_ml_dsa_87_agent_tokens=accept_ml_dsa_87_agent_tokens,
         )
 
     def client_credentials(

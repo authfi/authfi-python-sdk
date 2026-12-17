@@ -11,7 +11,8 @@ A key is used only when:
 
 A key that fails is left out and logged; the rest of the set still works.
 
-The post-quantum set (``parse_pq_jwks``) holds only ``AKP`` keys (RFC 9964): ``ML-DSA-44`` and the
+The post-quantum set (``parse_pq_jwks``) holds only ``AKP`` keys (RFC 9964): ``ML-DSA-44`` (``ML-DSA-87`` on
+request) and the
 composite ``ML-DSA-44-Ed25519`` (draft-ietf-jose-pq-composite-sigs-07), ``pub`` base64url. The two
 sets never mix: an ``AKP`` key in the classical set is ignored, and a classical key in the PQ set is.
 """
@@ -123,7 +124,7 @@ def _load(jwk: Mapping[str, Any], where: str) -> PublicKey | None:
     return PublicKey(kid=kid, alg=implied, key=key)
 
 
-def _load_pq(jwk: Mapping[str, Any], where: str) -> PublicKey | None:
+def _load_pq(jwk: Mapping[str, Any], where: str, *, ml_dsa_87: bool = False) -> PublicKey | None:
     kid = jwk.get("kid")
     if not isinstance(kid, str) or not kid:
         _log.warning("ignoring a key with no kid in %s", where)
@@ -135,7 +136,11 @@ def _load_pq(jwk: Mapping[str, Any], where: str) -> PublicKey | None:
         _log.error("refusing key %s in %s: it carries private member(s) %s", kid, where, ", ".join(leaked))
         return None
     alg = jwk.get("alg")
-    if jwk.get("kty") != "AKP" or not isinstance(alg, str) or alg not in pq.PQ_ALGS:
+    if (
+        jwk.get("kty") != "AKP"
+        or not isinstance(alg, str)
+        or (alg not in pq.PQ_ALGS and not (ml_dsa_87 and alg == pq.MLDSA87))
+    ):
         _log.warning(
             "ignoring key %s in %s: %s with alg %r is not a post-quantum key this SDK verifies",
             kid,
@@ -149,16 +154,21 @@ def _load_pq(jwk: Mapping[str, Any], where: str) -> PublicKey | None:
         if not isinstance(pub, str):
             raise ValueError("no pub")
         raw = base64.urlsafe_b64decode(pub + "=" * (-len(pub) % 4))
-        key: Any = pq.load_mldsa44(raw) if alg == pq.MLDSA44 else pq.load_composite(raw)
+        if alg == pq.MLDSA87:
+            key: Any = pq.load_mldsa87(raw)
+        elif alg == pq.MLDSA44:
+            key = pq.load_mldsa44(raw)
+        else:
+            key = pq.load_composite(raw)
     except (ValueError, binascii.Error, TypeError) as exc:
         _log.warning("ignoring key %s in %s: %s", kid, where, exc)
         return None
     return PublicKey(kid=kid, alg=alg, key=key)
 
 
-def parse_pq_jwks(doc: object, where: str) -> KeySet:
-    """The usable keys in the post-quantum JWKS document."""
-    return _parse(doc, where, _load_pq)
+def parse_pq_jwks(doc: object, where: str, *, ml_dsa_87: bool = False) -> KeySet:
+    """The usable keys in the post-quantum JWKS document; ML-DSA-87 keys only when ``ml_dsa_87``."""
+    return _parse(doc, where, lambda jwk, at: _load_pq(jwk, at, ml_dsa_87=ml_dsa_87))
 
 
 def parse_jwks(doc: object, where: str) -> KeySet:
@@ -180,7 +190,7 @@ def _parse(doc: object, where: str, load: Callable[[Mapping[str, Any], str], Pub
     return KeySet(types.MappingProxyType(keys))
 
 
-def jwks_flow(jwks_uri: str, *, post_quantum: bool = False) -> Flow[tuple[KeySet, str | None]]:
+def jwks_flow(jwks_uri: str, *, post_quantum: bool = False, ml_dsa_87: bool = False) -> Flow[tuple[KeySet, str | None]]:
     """Fetch the key set (the post-quantum one when ``post_quantum``); returns it and its ``Cache-Control``."""
     response = yield from call(
         HttpRequest(
@@ -198,10 +208,10 @@ def jwks_flow(jwks_uri: str, *, post_quantum: bool = False) -> Flow[tuple[KeySet
         doc = response.json()
     except (ValueError, UnicodeDecodeError) as exc:
         raise DiscoveryError(f"The key set at {jwks_uri} is not JSON.", code="jwks_invalid") from exc
-    keys = parse_pq_jwks(doc, jwks_uri) if post_quantum else parse_jwks(doc, jwks_uri)
+    keys = parse_pq_jwks(doc, jwks_uri, ml_dsa_87=ml_dsa_87) if post_quantum else parse_jwks(doc, jwks_uri)
     return keys, response.header("Cache-Control")
 
 
-def pq_jwks_flow(jwks_uri: str) -> Flow[tuple[KeySet, str | None]]:
+def pq_jwks_flow(jwks_uri: str, *, ml_dsa_87: bool = False) -> Flow[tuple[KeySet, str | None]]:
     """Fetch the post-quantum key set; returns it with the answer's ``Cache-Control``."""
-    return jwks_flow(jwks_uri, post_quantum=True)
+    return jwks_flow(jwks_uri, post_quantum=True, ml_dsa_87=ml_dsa_87)
