@@ -1,6 +1,6 @@
 """A voice session's own token: fresh per session, bound, signed once for its upgrade, dropped at close.
 
-The recorded contract of the Realtime door (``tests/contracts/mcp_realtime_door.json``, taken from authfi-regional-mcp)
+The recorded contract of the Realtime door (``tests/contracts/mcp_realtime_door.json``, taken from the gateway)
 drives a stand-in door that checks what the real one checks: the route and ``model`` query, the audience, the proof's
 method, URL, token hash and key, and that a proof is good once.
 """

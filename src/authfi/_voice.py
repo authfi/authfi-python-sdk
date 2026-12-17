@@ -2,8 +2,7 @@
 
 The Realtime door ends a session when the token it was opened with expires, and a long call that shared the agent's
 cached token would be cut when another caller's session aged it. A voice session therefore mints its own token for the
-LLM door, holds it nowhere else, signs the upgrade with it once, and drops it when the session closes. Design:
-``plans/ai-gateway/v7-sdk-voice-token.md`` in the planning repo.
+LLM door, holds it nowhere else, signs the upgrade with it once, and drops it when the session closes.
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ from authfi.errors import ConfigurationError, VoiceSessionError
 if TYPE_CHECKING:
     from authfi.agents.agent import _Minted  # pyright: ignore[reportPrivateUsage]
 
-#: The longest model name the Realtime door reads, in bytes (``maxModelParam`` in authfi-regional-mcp).
+#: The longest model name the Realtime door reads, in bytes (the gateway's own limit).
 MAX_MODEL_LENGTH = 200
 #: A token with less than this many seconds left is not used to open a session: the door ends it at expiry.
 MIN_REMAINING = 30.0

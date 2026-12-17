@@ -1,5 +1,5 @@
 {
-  "recorded_from": "authfi/authfi-regional-mcp origin/main a06dfb2b: internal/http/models/realtime.go, internal/realtime/codes.go, internal/app/realtime_dpop_ws_test.go; kernel dpop/dpop.go",
+  "recorded_from": "the gateway's Realtime door: its route, token and proof checks and close codes, recorded 2026-12-16",
   "route": {"method": "GET", "path": "/gateway/llm/v1/realtime", "query": "model", "model_max_length": 200, "upgrade": "websocket"},
   "token": {"audience_suffix": "/gateway/llm", "needs_exp": true, "refused_without_exp": {"status": 401, "code": "EREALTIME017"}},
   "proof": {
