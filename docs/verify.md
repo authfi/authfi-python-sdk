@@ -71,8 +71,16 @@ ones you name pass, so name RS256 too while classical tokens still arrive. `none
   (`authfi_pq_jwks_uri` in discovery, else `<issuer>/.well-known/jwks-pq.json`), never in the classical one. A
   composite token passes only when both its ML-DSA-44 half and its Ed25519 half verify, and never against a
   classical key. If the key set cannot be read the token is refused (`token_keyset_unavailable`).
+- **ML-DSA-87 agent tokens** are accepted only when you ask for them:
+  `af.verifier(audience=["api_orders"], accept_ml_dsa_87_agent_tokens=True)`. It is off by default, and then an
+  ML-DSA-87 token is refused (`token_signature_invalid`) and its keys are never read. When on, ML-DSA-87 is
+  accepted alongside whatever `algorithms` names. The key is found by `kid` in the same post-quantum key set
+  (an `AKP` key, `alg` `ML-DSA-87`, 2,592-byte public key); the key's algorithm must equal the token's `alg`, the
+  signature (4,627 bytes) is pure ML-DSA-87 over the signing input with the empty context, and an ML-DSA-87 key
+  never verifies an ML-DSA-44 or composite token or the reverse.
 - **Requirement.** ML-DSA needs `cryptography` 48.0.1 or later on OpenSSL 3.5 or later, which the PyPI wheels
-  ship. Naming a post-quantum algorithm where the library cannot verify it is a `ConfigurationError`.
+  ship. Naming a post-quantum algorithm, or turning on `accept_ml_dsa_87_agent_tokens`, where the library cannot verify it is a
+  `ConfigurationError`.
 - A refusal carries the code only in the log and on `InvalidToken.code`, as for every other token.
 
 ## The verified token

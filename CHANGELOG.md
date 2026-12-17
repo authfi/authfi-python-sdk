@@ -11,6 +11,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
   the session is made, never taken from or put in the token cache, signs the one upgrade, and is dropped at close;
   `renew()` opens a new session after the door ends one at the token's expiry. `VoiceSessionError` carries
   `voice_session_closed`, `voice_session_spent` and `voice_session_expired`.
+- `af.verifier(..., accept_ml_dsa_87_agent_tokens=True)` also accepts agent tokens signed with the project's ML-DSA-87
+  key (opt-in, off by default; the key is read by `kid` from the post-quantum key set, the signature is pure ML-DSA-87
+  with the empty context). Off, behaviour is unchanged.
 - Verify ML-DSA-44 and composite ML-DSA-44-Ed25519 access tokens. `af.verifier(audience, algorithms=[...])` names the
   algorithms of your API (the classical three by default); the token never chooses. Post-quantum keys are read by
   `kid` from the post-quantum key set only, a composite passes only when both halves verify, and an unreadable key set

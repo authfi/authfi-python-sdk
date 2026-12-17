@@ -65,6 +65,7 @@ class VerifyConfig:
     leeway: float
     expected_tenant_id: str | None = None
     algorithms: frozenset[str] = ACCEPTED_ALGS
+    accept_ml_dsa_87: bool = False
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -108,17 +109,20 @@ def _object(segment: str, what: str) -> dict[str, Any]:
     return cast(dict[str, Any], value)
 
 
-def inspect_token(raw: str, algorithms: frozenset[str] = ACCEPTED_ALGS) -> Unverified:
+def inspect_token(
+    raw: str, algorithms: frozenset[str] = ACCEPTED_ALGS, *, accept_ml_dsa_87: bool = False
+) -> Unverified:
     """Check the token's shape and header; returns what the key lookup needs.
 
     ``algorithms`` is the verifier's pin. The default is the classical three, so a caller that names
-    nothing never accepts a post-quantum token.
+    nothing never accepts a post-quantum token. ``accept_ml_dsa_87`` adds ML-DSA-87 to what passes; off, it is an
+    alg this SDK does not verify.
     """
     header = _object(_segments(raw)[0], "header")
     alg = header.get("alg")
-    if not isinstance(alg, str) or alg not in KNOWN_ALGS:
+    if not isinstance(alg, str) or not (alg in KNOWN_ALGS or (accept_ml_dsa_87 and alg == pq.MLDSA87)):
         raise InvalidToken("token_signature_invalid", f"alg {alg!r} is refused")
-    if alg not in algorithms:
+    if alg not in algorithms and not (accept_ml_dsa_87 and alg == pq.MLDSA87):
         raise InvalidToken("token_alg_not_allowed", f"alg {alg!r} is not one this verifier is set to accept")
     typ = header.get("typ")
     if not isinstance(typ, str) or typ.lower() not in _ACCESS_TYPES:
@@ -145,7 +149,7 @@ def verify_signature(token: Unverified, key: PublicKey | None) -> dict[str, Any]
         raise InvalidToken("token_key_unknown", f"the issuer publishes no key {token.kid!r}")
     if key.alg != token.alg:
         raise InvalidToken("token_key_unknown", f"key {token.kid!r} is not a key for {token.alg}")
-    if key.alg in pq.PQ_ALGS:
+    if pq.uses_pq_key_set(key.alg):
         return _verify_pq(token, key)
     try:
         decoded = jwt.api_jws.PyJWS().decode_complete(token.raw, key=key.key, algorithms=[key.alg])
@@ -167,7 +171,7 @@ def _payload(payload: bytes) -> dict[str, Any]:
 
 
 def _verify_pq(token: Unverified, key: PublicKey) -> dict[str, Any]:
-    """Verify an ML-DSA-44 or composite token: the signature is over ``header.payload`` with an empty context."""
+    """Verify an ML-DSA-44, -87 or composite token: the signature is over ``header.payload``, empty context."""
     head, body, sig = _segments(token.raw)
     try:
         signature = base64.urlsafe_b64decode(sig.encode("ascii") + b"=" * (-len(sig) % 4))
@@ -178,6 +182,8 @@ def _verify_pq(token: Unverified, key: PublicKey) -> dict[str, Any]:
     try:
         if key.alg == pq.COMPOSITE:
             valid = pq.verify_composite(key.key, signature, signing_input)
+        elif key.alg == pq.MLDSA87:
+            valid = pq.verify_mldsa87(key.key, signature, signing_input)
         else:
             valid = pq.verify_mldsa44(key.key, signature, signing_input)
     except (UnsupportedAlgorithm, ValueError) as exc:

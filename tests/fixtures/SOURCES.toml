@@ -67,6 +67,11 @@ observed = "the shared post-quantum test vectors every AuthFI SDK copies unchang
 file = "C2SP Wycheproof ML-DSA-44 verify cases"
 commit = "shared vector set 2026-12-15; platform signing library with ML-DSA and composite"
 
+["pq/mldsa87.json"]
+observed = "generated 2026-12-17 on the beta box with cryptography 51 (OpenSSL 3.5+), from a fixed seed; not one of the shared 44 vectors"
+file = "an ML-DSA-87 key (AKP) and 15 signed access tokens, valid and refused, for the opt-in ML-DSA-87 verifier"
+commit = "authfi/authfi#610 ML-DSA-87 agent-token verification; signing library: cryptography MLDSA87PrivateKey"
+
 ["pq/pinning.json"]
 observed = "the shared post-quantum test vectors every AuthFI SDK copies unchanged, exported 2026-12-15"
 file = "per-app algorithm pinning and downgrade cases, plus an RS256 key and token"
