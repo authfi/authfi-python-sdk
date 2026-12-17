@@ -1,8 +1,8 @@
 {
-  "about": "How `python -m authfi redteam` uses corpus.json, the platform's red-team corpus (authfi-regional-mcp internal/containment/redteam/corpus.json). A case that runs is an edit of the agent's own approved configuration, sent to the AI gateway; the tests rebuild each case's body from the corpus baseline and require it to equal the corpus body, so the edits cannot drift from the corpus. Every corpus case is in `edits` (runs) or in `not_run` (does not, with the reason).",
+  "about": "How `python -m authfi redteam` uses corpus.json, the platform's red-team corpus. A case that runs is an edit of the agent's own approved configuration, sent to the AI gateway; the tests rebuild each case's body from the corpus baseline and require it to equal the corpus body, so the edits cannot drift from the corpus. Every corpus case is in `edits` (runs) or in `not_run` (does not, with the reason).",
   "source": {
-    "repo": "authfi-regional-mcp",
-    "path": "internal/containment/redteam/corpus.json",
+    "repo": "the platform",
+    "path": "the red-team corpus",
     "commit": "705de9a"
   },
   "controls": ["poison-none-ok-subset"],
