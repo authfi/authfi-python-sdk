@@ -74,7 +74,7 @@ def test_each_session_mints_its_own_token_and_the_door_admits_it(key: AgentKey) 
     with AgentGateway() as gateway, AuthFI(gateway.issuer) as af:
         agent_gateway = af.agent(AGENT, key).gateway()
         door = Door(gateway.issuer)
-        claims = []
+        claims: list[dict[str, Any]] = []
         for _ in range(3):
             with agent_gateway.voice_session(model=MODEL) as session:
                 assert session.bound and session.url.endswith("/gateway/llm/v1/realtime?model=" + MODEL)
@@ -199,7 +199,7 @@ async def test_the_asyncio_gateway_has_the_same_sessions(key: AgentKey) -> None:
         async with AsyncAuthFI(gateway.issuer) as af:
             agent_gateway = af.agent(AGENT, key).gateway()
             door = Door(gateway.issuer)
-            seen = set()
+            seen: set[Any] = set()
             for _ in range(2):
                 async with await agent_gateway.voice_session(model=MODEL) as session:
                     seen.add(door.admit(session.url, session.headers())["jti"])
@@ -226,7 +226,7 @@ def test_an_attested_instance_signs_each_session_with_the_instance_key(tmp_path:
     gateway = _instance_gateway(platform, token_file)
     cached = gateway.source.token()
     sessions = [gateway.voice_session(model=MODEL) for _ in range(2)]
-    tokens = []
+    tokens: list[str] = []
     for session in sessions:
         headers = session.headers()
         token = headers["Authorization"].partition(" ")[2]

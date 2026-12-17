@@ -720,10 +720,10 @@ class Gateway(_GatewayBase):
         """
         model_query(model)
         source = self._realtime_source(self.source)
-        mint = getattr(source, "mint_uncached", None)
+        mint = cast("Any", getattr(source, "mint_uncached", None))
         if not callable(mint):
             raise NotSupportedError("voice_session", "A voice session needs a credential that can mint its own token.")
-        return VoiceSession(self, source, model, mint())
+        return VoiceSession(self, source, model, cast("Any", mint)())
 
     def await_approval(self, approval_id: str, *, timeout: float = 300.0, poll_interval: float = 3.0) -> str:
         """Wait for a person to decide a held call's approval; the call is then sent again and the gateway decides.
@@ -839,10 +839,10 @@ class AsyncGateway(_GatewayBase):
         """See :meth:`Gateway.voice_session`; the token is minted here, awaited."""
         model_query(model)
         source = self._realtime_source(self.source)
-        mint = getattr(source, "mint_uncached", None)
+        mint = cast("Any", getattr(source, "mint_uncached", None))
         if not callable(mint):
             raise NotSupportedError("voice_session", "A voice session needs a credential that can mint its own token.")
-        return AsyncVoiceSession(self, source, model, await mint())
+        return AsyncVoiceSession(self, source, model, await cast("Any", mint)())
 
     async def await_approval(self, approval_id: str, *, timeout: float = 300.0, poll_interval: float = 3.0) -> str:
         """Wait for a person to decide a held call's approval; the call is then sent again and the gateway decides.
