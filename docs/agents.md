@@ -96,6 +96,22 @@ A token bound to the process's key goes as `Authorization: DPoP <token>` with a 
 (the async gateway's `realtime_headers()` is awaited). A token the platform left unbound goes as Bearer, with no
 proof. A proof is good once, so ask for the headers on every connect.
 
+### A voice session's own token
+
+A voice product opens one Realtime session per call. Ask for a session, not for headers: each session mints its own
+token for the LLM door, bound to the agent's key, never shared with another call and never read from the cache.
+
+```python
+with gateway.voice_session(model="openai/gpt-realtime-2.1") as session:
+    async with websockets.connect(session.url, additional_headers=session.headers()) as ws:
+        ...
+```
+
+`session.headers()` signs the one upgrade; asking again raises `voice_session_spent` (`session.retry_headers(status,
+www_authenticate, nonce)` gives the single retry a server nonce asks for). Leaving the `with` drops the token. The door ends
+a session when its token expires (close code 1008, `EREALTIME010`); call `session.renew()` for a new session with a new
+token. With the asyncio gateway, `await gateway.voice_session(...)` and `async with`.
+
 ### From the environment
 
 | Variable | What it is |

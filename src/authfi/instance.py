@@ -328,6 +328,12 @@ class _BoundResource(_AgentResource):
         agent = cast("InstanceAuth", self._agent)
         return _dpop_headers(agent._core, agent._clock.time(), method, url, self.token())  # pyright: ignore[reportPrivateUsage]
 
+    def headers_with(self, minted: _Minted, method: str, url: str) -> dict[str, str]:
+        """See :meth:`_AgentResource.headers_with`: the proof is the instance key's."""
+        check_destination(url, self.send_to)
+        agent = cast("InstanceAuth", self._agent)
+        return _dpop_headers(agent._core, agent._clock.time(), method, url, minted.access_token.reveal())  # pyright: ignore[reportPrivateUsage]
+
 
 class _AsyncBoundResource(_AsyncAgentResource):
     """:class:`_BoundResource` for asyncio code."""
@@ -339,6 +345,12 @@ class _AsyncBoundResource(_AsyncAgentResource):
         check_destination(url, self.send_to)
         agent = cast("AsyncInstanceAuth", self._agent)
         return _dpop_headers(agent._core, agent._clock.time(), method, url, await self.token())  # pyright: ignore[reportPrivateUsage]
+
+    def headers_with(self, minted: _Minted, method: str, url: str) -> dict[str, str]:
+        """See :meth:`_BoundResource.headers_with`."""
+        check_destination(url, self.send_to)
+        agent = cast("AsyncInstanceAuth", self._agent)
+        return _dpop_headers(agent._core, agent._clock.time(), method, url, minted.access_token.reveal())  # pyright: ignore[reportPrivateUsage]
 
 
 def _needs_nonce(status: int, body: Mapping[str, Any] | None) -> bool:

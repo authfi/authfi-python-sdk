@@ -47,6 +47,7 @@ __all__ = [
     "TaskNotYours",
     "TemporarilyUnavailable",
     "TransportError",
+    "VoiceSessionError",
     "WaitTimeout",
     "WebhookVerificationError",
 ]
@@ -427,6 +428,17 @@ class GatewayTokenRefused(AuthFIError):
             request_id=request_id,
         )
         self.challenge = challenge
+
+
+class VoiceSessionError(AuthFIError):
+    """A voice session's token cannot be used for this: it is closed, spent or about to run out.
+
+    ``code`` is ``voice_session_closed``, ``voice_session_spent`` or ``voice_session_expired``. Open a new
+    session (``gateway.voice_session(...)`` or ``session.renew()``): a token is never revived.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message, None, code=code)
 
 
 class InvalidPendingSignIn(AuthFIError):
