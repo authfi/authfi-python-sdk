@@ -62,10 +62,11 @@ def test_every_fixture_names_its_source() -> None:
 
 
 def test_public_files_name_no_private_repository() -> None:
-    """The SDK is public: source, docs and fixtures sources say 'the platform', never a private repo."""
+    """The SDK is public: packaged files of every type, docs and fixtures say 'the platform', never a private repo."""
     root = FIXTURES.parents[1]
     private = re.compile("authfi-" + "regional|authfi-" + "global|mcp" + r"#\d|authfi-" + "team-skills")
-    names = [*(root / "src").rglob("*.py"), *(root / "scripts").rglob("*.py"), *(root / "docs").rglob("*.md")]
+    packaged = [f for f in (root / "src").rglob("*") if f.is_file() and "__pycache__" not in f.parts]  # every file type
+    names = [*packaged, *(root / "scripts").rglob("*.py"), *(root / "docs").rglob("*.md")]
     names += [root / "README.md", root / "CHANGELOG.md", FIXTURES / "SOURCES.toml"]
     names += list((root / "examples").rglob("*")) if (root / "examples").is_dir() else []
     found = [
