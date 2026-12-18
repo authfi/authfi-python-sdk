@@ -11,7 +11,7 @@ import httpx
 from authfi.agents.agent import AgentAuth, AsyncAgentAuth
 from authfi.client import AsyncAuthFI, AuthFI, AuthFIOptions
 from authfi.errors import ConfigurationError
-from authfi.instance import AsyncInstanceAuth, InstanceAuth, find_evidence, observe_asked
+from authfi.instance import AsyncInstanceAuth, AttestBackoff, InstanceAuth, find_evidence, observe_asked
 from authfi.machine import AsyncClientCredentials, ClientCredentials
 
 if TYPE_CHECKING:
@@ -83,6 +83,7 @@ def connect(
     resource: str | None = None,
     run_id: str | None = None,
     observe: bool = False,
+    attest_backoff: AttestBackoff | None = None,
     http_client: httpx.Client | None = None,
     **options: Unpack[AuthFIOptions],
 ) -> AgentAuth | ClientCredentials:
@@ -99,6 +100,9 @@ def connect(
     agent while a person has an observation window open for it; it is never the default, and an instance that
     names no version and does not ask for this is refused.
 
+    ``attest_backoff`` sets the wait between attestation attempts after a failure (see
+    :class:`~authfi.instance.AttestBackoff`); the defaults hold a refusal for 5 s, doubling to 300 s.
+
     The result carries ``langchain()``, ``langgraph()``, ``openai_agents()``, ``claude_agent()`` and
     ``adk()``, and ``.project`` to close when you are done. The frameworks that run on asyncio need
     :func:`connect_async`.
@@ -109,7 +113,9 @@ def connect(
         credential: AgentAuth | ClientCredentials
         if _names_agent(source):
             if _signs_in_as_instance(source, observe):
-                credential = InstanceAuth.from_environment(project, source, resource=resource, observe=observe)
+                credential = InstanceAuth.from_environment(
+                    project, source, resource=resource, observe=observe, attest_backoff=attest_backoff
+                )
             elif observe_asked(source, observe):
                 raise _observe_needs_an_instance()
             elif _names_key(source):
@@ -134,6 +140,7 @@ def connect_async(
     resource: str | None = None,
     run_id: str | None = None,
     observe: bool = False,
+    attest_backoff: AttestBackoff | None = None,
     http_client: httpx.AsyncClient | None = None,
     **options: Unpack[AuthFIOptions],
 ) -> AsyncAgentAuth | AsyncClientCredentials:
@@ -147,7 +154,9 @@ def connect_async(
     credential: AsyncAgentAuth | AsyncClientCredentials
     if _names_agent(source):
         if _signs_in_as_instance(source, observe):
-            credential = AsyncInstanceAuth.from_environment(project, source, resource=resource, observe=observe)
+            credential = AsyncInstanceAuth.from_environment(
+                project, source, resource=resource, observe=observe, attest_backoff=attest_backoff
+            )
         elif observe_asked(source, observe):
             raise _observe_needs_an_instance()
         elif _names_key(source):

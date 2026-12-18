@@ -30,8 +30,10 @@ present the instance's access token with a DPoP proof of the instance key; waiti
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
+import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -57,7 +59,9 @@ from authfi._protocol.instance import (
     parse_challenge,
     pop_claims,
 )
+from authfi._protocol.instance_backoff import AttestBackoff, AttestHold, note_retry_after
 from authfi._protocol.oauth import ACCESS_TOKEN_TYPE, ClientAuth, b64url, parse_token_response
+from authfi._protocol.retry import parse_retry_after
 from authfi._protocol.urls import origin_of
 from authfi._protocol.verify import unverified_claims
 from authfi.agents.agent import (
@@ -73,7 +77,15 @@ from authfi.client import AsyncAuthFI, AuthFI
 from authfi.errors import AuthFIError, ConfigurationError, NotSupportedError
 from authfi.tokens import AsyncTokenSource, TokenSource, check_destination
 
-__all__ = ["AsyncInstanceAuth", "Configuration", "Evidence", "InstanceAuth", "find_evidence", "observe_asked"]
+__all__ = [
+    "AsyncInstanceAuth",
+    "AttestBackoff",
+    "Configuration",
+    "Evidence",
+    "InstanceAuth",
+    "find_evidence",
+    "observe_asked",
+]
 
 K8S_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 #: What a device key signs, ahead of the nonce, the agent and the instance key (the platform checks these exact bytes).
@@ -169,6 +181,7 @@ class _Core:
         issuer: str,
         config: Configuration | None,
         image_digest: str | None,
+        backoff: AttestBackoff | None = None,
     ) -> None:
         if config is None:
             raise ConfigurationError(
@@ -187,6 +200,9 @@ class _Core:
         self.image_digest = image_digest
         self.attestation: Attestation | None = None
         self._last_evidence: str | None = None
+        self.hold = AttestHold(backoff or AttestBackoff())
+        self.attest_lock = threading.Lock()
+        self.attest_alock = asyncio.Lock()
 
     def key(self) -> _dpop.DPoPKey:
         return _dpop.run_key()
@@ -271,16 +287,26 @@ class _Core:
         held = self.reusable(clock.time(), skew)
         if held is not None:
             return held
-        nonce = parse_challenge((yield from call(challenge_request(origin))))
+        self.hold.check(clock.monotonic(), clock.time())
+        challenge = yield from call(challenge_request(origin))
+        try:
+            nonce = parse_challenge(challenge)
+        except AuthFIError as error:
+            note_retry_after(error, parse_retry_after(challenge.header("Retry-After"), clock.time()))
+            raise
         body = self.attest_body(nonce, clock.time())
         response = yield from call(attest_request(origin, body))
-        self.attestation = parse_attestation(
-            response,
-            agent_id=self.agent_id,
-            key_thumbprint=self.key().thumbprint,
-            now=clock.time(),
-            observe=self.config.is_observe,
-        )
+        try:
+            self.attestation = parse_attestation(
+                response,
+                agent_id=self.agent_id,
+                key_thumbprint=self.key().thumbprint,
+                now=clock.time(),
+                observe=self.config.is_observe,
+            )
+        except AuthFIError as error:
+            note_retry_after(error, parse_retry_after(response.header("Retry-After"), clock.time()))
+            raise
         return self.attestation
 
     def present(self, now: float) -> dict[str, str]:
@@ -379,9 +405,10 @@ class InstanceAuth(AgentAuth):
         image_digest: str | None = None,
         resource: str | None = None,
         refresh_skew: float = 60.0,
+        attest_backoff: AttestBackoff | None = None,
     ) -> None:
         self._init(project, agent_id, cast("Signer", _InstanceSigner()), resource=resource, refresh_skew=refresh_skew)
-        self._core = _Core(evidence, self.agent_id, project.issuer, config, image_digest)
+        self._core = _Core(evidence, self.agent_id, project.issuer, config, image_digest, attest_backoff)
         self._auth = ClientAuth.attested(self.agent_id, lambda: self._core.present(self._clock.time()))
 
     @classmethod
@@ -392,6 +419,7 @@ class InstanceAuth(AgentAuth):
         *,
         resource: str | None = None,
         observe: bool = False,
+        attest_backoff: AttestBackoff | None = None,
     ) -> InstanceAuth:
         """The instance the environment names; :class:`~authfi.ConfigurationError` when it shows no evidence.
 
@@ -410,6 +438,7 @@ class InstanceAuth(AgentAuth):
             config=_config_from(source, observe),
             image_digest=source.get("AUTHFI_IMAGE_DIGEST", "").strip() or None,
             resource=chosen,
+            attest_backoff=attest_backoff,
         )
 
     @property
@@ -454,9 +483,18 @@ class InstanceAuth(AgentAuth):
         held = core.reusable(self._clock.time(), self.refresh_skew)
         if held is not None:
             return held
-        attestation = self.project._transport.run(  # pyright: ignore[reportPrivateUsage]
-            self._renewed(self.project.resolve_api_origin())
-        )
+        with core.attest_lock:
+            held = core.reusable(self._clock.time(), self.refresh_skew)
+            if held is not None:
+                return held
+            try:
+                attestation = self.project._transport.run(  # pyright: ignore[reportPrivateUsage]
+                    self._renewed(self.project.resolve_api_origin())
+                )
+            except AuthFIError as error:
+                core.hold.failed(error, self._clock.monotonic(), observing=core.config.is_observe)
+                raise
+            core.hold.succeeded()
         self._log.debug("instance %s of agent %s attested", attestation.instance_id, self.agent_id)
         return attestation
 
@@ -511,11 +549,12 @@ class AsyncInstanceAuth(AsyncAgentAuth):
         image_digest: str | None = None,
         resource: str | None = None,
         refresh_skew: float = 60.0,
+        attest_backoff: AttestBackoff | None = None,
     ) -> None:
         super().__init__(
             project, agent_id, cast("Signer", _InstanceSigner()), resource=resource, refresh_skew=refresh_skew
         )
-        self._core = _Core(evidence, self.agent_id, project.issuer, config, image_digest)
+        self._core = _Core(evidence, self.agent_id, project.issuer, config, image_digest, attest_backoff)
         self._auth = ClientAuth.attested(self.agent_id, lambda: self._core.present(self._clock.time()))
 
     @classmethod
@@ -526,6 +565,7 @@ class AsyncInstanceAuth(AsyncAgentAuth):
         *,
         resource: str | None = None,
         observe: bool = False,
+        attest_backoff: AttestBackoff | None = None,
     ) -> AsyncInstanceAuth:
         """See :meth:`InstanceAuth.from_environment`."""
         source = os.environ if env is None else env
@@ -540,6 +580,7 @@ class AsyncInstanceAuth(AsyncAgentAuth):
             config=_config_from(source, observe),
             image_digest=source.get("AUTHFI_IMAGE_DIGEST", "").strip() or None,
             resource=chosen,
+            attest_backoff=attest_backoff,
         )
 
     @property
@@ -584,10 +625,19 @@ class AsyncInstanceAuth(AsyncAgentAuth):
         held = core.reusable(self._clock.time(), self.refresh_skew)
         if held is not None:
             return held
-        origin = await self.project.resolve_api_origin()
-        attestation = await self.project._transport.run(  # pyright: ignore[reportPrivateUsage]
-            self._renewed(origin)
-        )
+        async with core.attest_alock:
+            held = core.reusable(self._clock.time(), self.refresh_skew)
+            if held is not None:
+                return held
+            try:
+                origin = await self.project.resolve_api_origin()
+                attestation = await self.project._transport.run(  # pyright: ignore[reportPrivateUsage]
+                    self._renewed(origin)
+                )
+            except AuthFIError as error:
+                core.hold.failed(error, self._clock.monotonic(), observing=core.config.is_observe)
+                raise
+            core.hold.succeeded()
         self._log.debug("instance %s of agent %s attested", attestation.instance_id, self.agent_id)
         return attestation
 
