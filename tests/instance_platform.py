@@ -25,6 +25,7 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -86,6 +87,8 @@ class InstancePlatform(AgentPlatform):
     #: Each request an instance route accepted: it passed the token and holder check.
     instance_calls: list[httpx.Request] = field(default_factory=list[httpx.Request])
     holder_refusals: list[str] = field(default_factory=list[str])
+    #: When set, the attest route answers this after recording the body, whatever the evidence says.
+    attest_answer: Callable[[], httpx.Response] | None = None
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -143,6 +146,8 @@ class InstancePlatform(AgentPlatform):
         except ValueError:
             return self.refuse_with("request_invalid", 400)
         self.attests.append(body)
+        if self.attest_answer is not None:
+            return self.attest_answer()
         if set(body) - ATTEST_FIELDS:
             return self.refuse_with("request_invalid", 400)
         if body.get("agent_id") != self.agent_id:

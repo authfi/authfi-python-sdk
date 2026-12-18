@@ -7,6 +7,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- An instance holds a refused attestation instead of asking again on every call. After `config_not_approved` (or an
+  observe-only refusal) the same error is raised at once, with no request, until a wait ends: 5 s, doubling with
+  jitter, to 300 s. A 5xx, a network failure or another refusal waits up to 30 s; a 429 waits its `Retry-After`
+  (at most 300 s). A success clears the wait, and callers that arrive together share one attempt. The held error is
+  the same type and code as the original and says when the next attempt is allowed. `AttestBackoff(base, max,
+  unavailable_max)` sets the waits, passed as `attest_backoff=` to `connect()`, `connect_async()` or the instance.
 - `gateway.voice_session(model=...)`: one fresh, DPoP-bound token per Realtime voice session. It is minted for the LLM door when
   the session is made, never taken from or put in the token cache, signs the one upgrade, and is dropped at close;
   `renew()` opens a new session after the door ends one at the token's expiry. `VoiceSessionError` carries
