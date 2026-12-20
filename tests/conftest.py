@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -22,6 +22,26 @@ def _fresh_warnings() -> Iterator[None]:
 def _no_pod_token(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Whatever runs the tests may be a pod with a service-account token: no test finds it unless it names one."""
     monkeypatch.setattr("authfi.instance.K8S_TOKEN_PATH", str(tmp_path / "no-pod-token"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """No test finds, runs or writes the settings of a coding tool installed on the machine that runs it."""
+    home = tmp_path / ".tools-home"
+    home.mkdir(exist_ok=True)
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"):
+        monkeypatch.delenv(name, raising=False)
+
+    def _find(name: str) -> str | None:
+        return None
+
+    def _run(argv: Sequence[str]) -> tuple[int, str]:
+        return 127, "no program is run by a test"
+
+    monkeypatch.setattr("authfi._setup.find", _find)
+    monkeypatch.setattr("authfi._setup.run_process", _run)
 
 
 @pytest.fixture
