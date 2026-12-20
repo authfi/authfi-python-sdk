@@ -899,7 +899,7 @@ def _granted_models(rt: Runtime, issuer: str, access: Secret) -> list[str] | Non
     rows = cast("dict[str, Any]", body).get("data") if isinstance(body, dict) else None
     if not isinstance(rows, list):
         return None
-    ids = [cast("dict[str, Any]", r).get("id") for r in cast("list[Any]", rows) if isinstance(r, dict)]
+    ids = [cast("dict[str, Any]", r).get("id") for r in rows if isinstance(r, dict)]
     return [i for i in ids if isinstance(i, str)]
 
 
