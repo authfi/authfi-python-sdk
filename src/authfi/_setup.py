@@ -1,7 +1,8 @@
 """What ``authfi login`` writes into the coding tools' own settings, and what ``authfi logout`` takes back out.
 
 A person signs in once and each tool installed on the machine is pointed at the project's two doors: the model door
-(``<issuer>/gateway/llm``) with ``authfi token`` as its credential command, and the tool door (``<issuer>/gateway/mcp``). Nothing here
+(``<issuer>/gateway/llm``) with ``authfi token`` as its credential command, and the tool
+door (``<issuer>/gateway/mcp``). Nothing here
 stores or prints a credential: a tool is given a command to run, never a key.
 
 ====================  ==============================================  ======================================
@@ -398,10 +399,14 @@ def _apply_claude(ctx: Context, issuer: str, helper: str, earlier: dict[str, Any
     if binary is None:
         notes.append("the claude program is not on the path, so the tool door was not added; run authfi login again")
         return entry, notes
-    code, message = ctx.run([binary, "mcp", "add", "--transport", "http", "--scope", "user", ENTRY, issuer + "/gateway/mcp"])
+    code, message = ctx.run(
+        [binary, "mcp", "add", "--transport", "http", "--scope", "user", ENTRY, issuer + "/gateway/mcp"]
+    )
     if code == 0:
         entry["mcp"] = True
-        notes.append(f"tool door: {issuer}/gateway/mcp added with claude mcp add; sign in to it from /mcp inside Claude Code")
+        notes.append(
+            f"tool door: {issuer}/gateway/mcp added with claude mcp add; sign in to it from /mcp inside Claude Code"
+        )
     elif entry["mcp"]:
         notes.append(f"tool door: {issuer}/gateway/mcp is already added")
     else:
@@ -526,7 +531,7 @@ def _apply_codex(
     entry = {"issuer": issuer, "file": str(path), "previous_root_line": previous_line}
     return entry, [
         f"model door: {issuer}/gateway/llm/v1 as model provider {ENTRY} (authfi token), in {path}",
-        f"tool door: {issuer}/gateway/mcp as mcp server {ENTRY}; sign in to it from Codex's MCP settings the first time",
+        f"tool door: {issuer}/gateway/mcp as mcp server {ENTRY}; sign in to it from Codex's MCP settings first",
     ]
 
 

@@ -8,8 +8,8 @@
     authfi token
         the agent's current access token, on one line (a tool's apiKeyHelper)
     authfi login --issuer URL [--no-browser] [--reregister] [--tool T] [--no-setup]
-        signs a person in once, in a browser, for the project's /gateway/llm door (needs authfi[login]); then points
-        each coding tool installed here (Claude Code, Codex, OpenCode) at the project's /gateway/llm and /gateway/mcp with
+        signs a person in once, in a browser, for the /gateway/llm door (needs authfi[login]); then points
+        each coding tool installed here (Claude Code, Codex, OpenCode) at /gateway/llm and /gateway/mcp with
         ``authfi token`` as its credential command; ``logout`` puts the tools' settings back
     authfi token --resource llm [--issuer URL]
         a fresh person access token for /gateway/llm, one line (Claude Code's apiKeyHelper, run as
@@ -115,7 +115,9 @@ def _parser() -> argparse.ArgumentParser:
         "--small-model", default=claude_code.DEFAULT_MODEL, help="the model Claude Code uses for its background work"
     )
     claude.add_argument("args", nargs=argparse.REMAINDER, help="arguments for claude, after --")
-    code = commands.add_parser("opencode", help="run OpenCode through the project's /gateway/llm door as the signed-in person")
+    code = commands.add_parser(
+        "opencode", help="run OpenCode through the project's /gateway/llm door as the signed-in person"
+    )
     code.add_argument("args", nargs=argparse.REMAINDER, help="arguments for opencode, after --")
     run = commands.add_parser("run", help="run a coding tool (Codex CLI, OpenCode, ...) through the AuthFI gateways")
     run.add_argument("--format", choices=launcher.FORMATS, default="openai", help="the model API the tool speaks")

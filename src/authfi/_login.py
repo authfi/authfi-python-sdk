@@ -886,7 +886,7 @@ def _granted_models(rt: Runtime, issuer: str, access: Secret) -> list[str] | Non
             client.close()
     if response.status_code == 403:
         rt.out(
-            "the project does not let people use their own tools at /gateway/llm yet: ask your administrator to turn on "
+            "the project does not let people use their own tools yet: ask your administrator to turn on "
             "People's own tools (AI Gateway > Connect)"
         )
         return None

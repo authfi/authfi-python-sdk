@@ -96,9 +96,9 @@ def test_claude_code_gets_the_base_url_the_helper_and_the_tool_door(home: Path, 
     results = apply(context(home, programs), config)
 
     settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
-    assert settings == {"env": {"ANTHROPIC_BASE_URL": ISSUER + "/llm"}, "apiKeyHelper": HELPER}
+    assert settings == {"env": {"ANTHROPIC_BASE_URL": ISSUER + "/gateway/llm"}, "apiKeyHelper": HELPER}
     assert programs.calls == [
-        ["/usr/bin/claude", "mcp", "add", "--transport", "http", "--scope", "user", "authfi", ISSUER + "/mcp"]
+        ["/usr/bin/claude", "mcp", "add", "--transport", "http", "--scope", "user", "authfi", ISSUER + "/gateway/mcp"]
     ]
     assert results[CLAUDE_CODE].status == "configured"
     assert "key" not in json.dumps(settings).lower().replace("apikeyhelper", "")
@@ -245,12 +245,12 @@ def test_codex_gets_a_provider_with_a_credential_command_and_the_tool_door(home:
     parsed = tomllib.loads(codex_file(home).read_text(encoding="utf-8"))
     assert parsed["model_provider"] == "authfi"
     provider = parsed["model_providers"]["authfi"]
-    assert provider["base_url"] == ISSUER + "/llm/v1"
+    assert provider["base_url"] == ISSUER + "/gateway/llm/v1"
     assert provider["wire_api"] == "responses"
     assert provider["auth"]["args"] == ARGS
     assert provider["auth"]["command"]
     assert "env_key" not in provider and "experimental_bearer_token" not in provider
-    assert parsed["mcp_servers"]["authfi"] == {"url": ISSUER + "/mcp"}
+    assert parsed["mcp_servers"]["authfi"] == {"url": ISSUER + "/gateway/mcp"}
     assert results[CODEX].status == "configured"
 
 
@@ -355,7 +355,7 @@ def test_opencode_gets_a_provider_and_a_remote_server_and_no_key(home: Path, con
     assert provider["package"] == _setup.OPENCODE_PACKAGE
     assert provider["settings"]["baseURL"] == "{env:AUTHFI_LLM_BASE_URL}"
     assert provider["settings"]["apiKey"] == "{env:AUTHFI_LLM_KEY}"
-    assert data["mcp"]["servers"]["authfi"] == {"type": "remote", "url": ISSUER + "/mcp"}
+    assert data["mcp"]["servers"]["authfi"] == {"type": "remote", "url": ISSUER + "/gateway/mcp"}
     assert results[OPENCODE].status == "configured"
 
 

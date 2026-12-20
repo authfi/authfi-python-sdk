@@ -17,7 +17,7 @@ from authfi.errors import ConfigurationError
 from tests.support import Platform
 from tests.unit.test_login import ISSUER, FakeAS, MemoryVault, browser
 
-CHAT = "/llm/v1/chat/completions"
+CHAT = "/gateway/llm/v1/chat/completions"
 BODY = {"model": "gpt-x", "messages": [{"role": "user", "content": "hi"}]}
 
 

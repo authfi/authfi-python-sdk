@@ -18,7 +18,7 @@ from authfi._login import LoginError, Runtime
 from tests.support import Platform, json_response
 from tests.unit.test_login import ISSUER, FakeAS, MemoryVault, browser
 
-MODELS = "/llm/v1/models"
+MODELS = "/gateway/llm/v1/models"
 
 
 class Output:
@@ -91,7 +91,7 @@ def test_login_signs_in_and_sets_up_each_installed_tool(
     assert _login.login(rt, ISSUER, timeout=10) == 0
 
     claude = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
-    assert claude["env"]["ANTHROPIC_BASE_URL"] == ISSUER + "/llm"
+    assert claude["env"]["ANTHROPIC_BASE_URL"] == ISSUER + "/gateway/llm"
     assert claude["apiKeyHelper"].endswith(" -I -m authfi token --resource llm")
     assert (home / ".codex" / "config.toml").exists()
     assert not (home / ".config" / "opencode").exists()  # not installed, so not written
