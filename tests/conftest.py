@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -33,8 +33,15 @@ def _no_real_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.setenv(name, str(home))
     for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr("authfi._setup.find", lambda name: None)
-    monkeypatch.setattr("authfi._setup.run_process", lambda argv: (127, "no program is run by a test"))
+
+    def _find(name: str) -> str | None:
+        return None
+
+    def _run(argv: Sequence[str]) -> tuple[int, str]:
+        return 127, "no program is run by a test"
+
+    monkeypatch.setattr("authfi._setup.find", _find)
+    monkeypatch.setattr("authfi._setup.run_process", _run)
 
 
 @pytest.fixture

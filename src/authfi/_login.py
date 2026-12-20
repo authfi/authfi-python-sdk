@@ -896,9 +896,10 @@ def _granted_models(rt: Runtime, issuer: str, access: Secret) -> list[str] | Non
         body: Any = response.json()
     except ValueError:
         return None
-    rows = cast("dict[str, Any]", body).get("data") if isinstance(body, dict) else None
-    if not isinstance(rows, list):
+    data: object = cast("dict[str, Any]", body).get("data") if isinstance(body, dict) else None
+    if not isinstance(data, list):
         return None
+    rows = cast("list[object]", data)
     ids = [cast("dict[str, Any]", r).get("id") for r in rows if isinstance(r, dict)]
     return [i for i in ids if isinstance(i, str)]
 
