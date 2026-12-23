@@ -7,7 +7,7 @@ sign-in, not a shared key and not a personal Anthropic account. You sign in once
 asks `authfi token --resource llm` for a fresh access token whenever it needs one.
 
 ```bash
-pip install "authfi[login]"
+pip install "authfi[login] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
 authfi login --issuer https://acme.authfi.io
 ```
 

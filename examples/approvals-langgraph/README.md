@@ -19,7 +19,7 @@ the graph pauses; once the person has decided in AuthFI, it resumes and the gate
 ## Run it
 
 ```bash
-pip install "authfi[langgraph]"
+pip install "authfi[langgraph] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
 cp .env.example .env    # fill it in
 set -a; . ./.env; set +a
 python agent.py "Read the wiki contents of pallets/flask"

@@ -15,7 +15,7 @@ through the AuthFI AI gateway.
 ## Run it
 
 ```bash
-pip install "authfi" anthropic openai
+pip install "authfi @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce" anthropic openai
 cp .env.example .env    # fill it in
 set -a; . ./.env; set +a
 python models.py

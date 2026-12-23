@@ -1,6 +1,6 @@
 """The OpenAI Agents SDK: traces with no token and no content, governed tools, approvals through the SDK.
 
-``pip install "authfi[openai-agents]"``
+Needs the ``openai-agents`` extra: https://github.com/authfi/authfi-python-sdk#install
 
 ::
 
@@ -82,7 +82,10 @@ try:
     from mcp.types import Tool as MCPTool
     from openai import AsyncOpenAI
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError("authfi.openai_agents needs the OpenAI Agents SDK: pip install 'authfi[openai-agents]'") from exc
+    raise ImportError(
+        "authfi.openai_agents needs the OpenAI Agents SDK: install the SDK's openai-agents extra, see "
+        "https://github.com/authfi/authfi-python-sdk#install"
+    ) from exc
 
 from authfi import _steps
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for, httpx_of

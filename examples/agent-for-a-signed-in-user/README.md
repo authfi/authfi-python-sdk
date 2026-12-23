@@ -18,7 +18,7 @@ both who the person is and that the assistant acted.
 ## Run it
 
 ```bash
-pip install "authfi[fastapi]" uvicorn
+pip install "authfi[fastapi] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce" uvicorn
 cp .env.example .env    # fill it in
 set -a; . ./.env; set +a
 uvicorn assistant_api:app

@@ -297,7 +297,7 @@ def test_a_framework_that_is_not_installed_names_its_extra(platform: Platform, m
     monkeypatch.delitem(__import__("sys").modules, "langchain_core", raising=False)
     monkeypatch.setattr(builtins, "__import__", refuse)
     af = authfi.connect(client_env(platform), http_client=platform.client())
-    with pytest.raises(ConfigurationError, match=r"authfi\[langchain\]"):
+    with pytest.raises(ConfigurationError, match="SDK's langchain extra"):
         af.langchain()
 
 
@@ -362,5 +362,5 @@ def test_a_group_two_framework_that_is_not_installed_names_its_extra(
     monkeypatch.delitem(sys.modules, module, raising=False)
     monkeypatch.setattr(builtins, "__import__", refuse)
     af = authfi.connect_async(client_env(platform), http_client=platform.async_client())
-    with pytest.raises(ConfigurationError, match=r"authfi\[" + factory.replace("_", "-") + r"\]"):
+    with pytest.raises(ConfigurationError, match="SDK's " + factory.replace("_", "-") + " extra"):
         getattr(af, factory)()

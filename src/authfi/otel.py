@@ -45,7 +45,8 @@ try:
     from requests.auth import AuthBase
 except ImportError as error:  # pragma: no cover - exercised by installing the core package alone
     raise ConfigurationError(
-        f"authfi.otel needs the OpenTelemetry SDK and OTLP exporter: pip install 'authfi[otel]' ({error})"
+        "authfi.otel needs the OpenTelemetry SDK and OTLP exporter: install the SDK's otel extra, see "
+        f"https://github.com/authfi/authfi-python-sdk#install ({error})"
     ) from error
 
 if TYPE_CHECKING:

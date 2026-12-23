@@ -1,6 +1,6 @@
 """CrewAI: Claude on the AI gateway, the gateway's governed tools, approvals a crew waits for, steps over OTLP.
 
-``pip install "authfi[crewai]"``
+Needs the ``crewai`` extra: https://github.com/authfi/authfi-python-sdk#install
 
 ::
 
@@ -88,7 +88,10 @@ try:
     from mcp.types import Tool as MCPTool
     from pydantic import PrivateAttr
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError("authfi.crewai needs CrewAI with MCP: pip install 'authfi[crewai]'") from exc
+    raise ImportError(
+        "authfi.crewai needs CrewAI with MCP: install the SDK's crewai extra, see "
+        "https://github.com/authfi/authfi-python-sdk#install"
+    ) from exc
 
 from authfi import _steps
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for

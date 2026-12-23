@@ -1,7 +1,7 @@
 # LlamaIndex
 
 ```bash
-pip install "authfi[llama-index]"
+pip install "authfi[llama-index] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
 ```
 
 ```python

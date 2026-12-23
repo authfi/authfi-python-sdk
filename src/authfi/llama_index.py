@@ -1,6 +1,6 @@
 """LlamaIndex: Claude on the AI gateway, the gateway's governed tools, approvals a workflow waits for, steps.
 
-``pip install "authfi[llama-index]"``
+Needs the ``llama-index`` extra: https://github.com/authfi/authfi-python-sdk#install
 
 ::
 
@@ -60,7 +60,8 @@ try:
     from pydantic import ConfigDict
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
     raise ImportError(
-        "authfi.llama_index needs LlamaIndex with its Anthropic and MCP packages: pip install 'authfi[llama-index]'"
+        "authfi.llama_index needs LlamaIndex with its Anthropic and MCP packages: install the SDK's llama-index "
+        "extra, see https://github.com/authfi/authfi-python-sdk#install"
     ) from exc
 
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for, httpx_of

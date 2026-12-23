@@ -5,7 +5,7 @@ api_key, default headers or any setting a tracer records.
 
 Run it::
 
-    pip install "authfi" anthropic openai
+    see README.md in this folder for the install command
     cp .env.example .env    # then fill it in
     python models.py
 """

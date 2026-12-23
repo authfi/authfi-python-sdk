@@ -11,7 +11,7 @@ Agent and ADK adapters.
 | CrewAI | `crewai` | `authfi.crewai` | `crewai` 1.15.29 to 1.15.33 |
 | LlamaIndex | `llama-index` | `authfi.llama_index` | `llama-index-core` 0.14.5 to 0.14.25, `llama-index-tools-mcp` 0.4.6 to 0.4.8 |
 
-Install one: `pip install "authfi[pydantic-ai]"`. CrewAI pins `anthropic` and `openai` below what the other
+Install one: `pip install "authfi[pydantic-ai] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"`. CrewAI pins `anthropic` and `openai` below what the other
 extras allow, so install it alone in its environment.
 
 ## What each does
