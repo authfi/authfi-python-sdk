@@ -182,11 +182,23 @@ def test_only_the_llm_door_is_a_model_route() -> None:
 def test_a_lookalike_of_the_llm_door_is_not_the_llm_door(gw: AgentGateway, key: AgentKey) -> None:
     with AuthFI(gw.issuer) as af:
         gateway = Gateway(af, af.agent(AGENT, key))
-        assert gateway.source_for(gw.issuer + "/gateway/llmx/v1/messages") is gateway.source
         assert gateway.source_for("https://evil.example" + "/gateway/llm/v1/messages") is gateway.source
         with pytest.raises(ConfigurationError):
             gateway.source_for(gw.issuer + "/gateway/llm/v1/messages")  # no llm token: refused, not sent with /mcp's
         assert isinstance(gateway.http_client(), httpx.Client)
+
+
+@pytest.mark.parametrize(
+    "path", ["/apis/things", "/oauth/token", "/gateway", "/gateway/mcpx", "/gateway/llmx/v1/messages"]
+)
+def test_a_token_goes_to_its_own_door_only(gw: AgentGateway, key: AgentKey, path: str) -> None:
+    with AuthFI(gw.issuer) as af:
+        gateway = af.agent(AGENT, key).gateway()
+        with pytest.raises(ConfigurationError, match="is not a gateway address"):
+            gateway.source_for(gw.issuer + path)
+        with pytest.raises(ConfigurationError, match="is not a gateway address"):
+            gateway.http_client().get(gw.issuer + path)
+        assert not [r for r in gw.requests if r["path"] == path]
 
 
 @pytest.mark.parametrize(
@@ -236,3 +248,29 @@ def test_the_host_is_compared_as_a_url_does(gw: AgentGateway, key: AgentKey) -> 
         )
         for url in ("https://ACME.authfi.io/gateway/llm/v1/x", "https://acme.authfi.io:443/gateway/llm/v1/x"):
             assert gateway.source_for(url) is not gateway.source
+
+
+def test_an_answer_with_no_error_code_says_what_it_was() -> None:
+    from authfi._protocol.errors import describe
+    from authfi._protocol.http import HttpResponse
+
+    url = "https://acme.authfi.io/oauth/token"
+    response = HttpResponse(403, (("CF-Ray", "abc"),), b"x", url, "r1", line="error code: 1020")
+    said = str(describe(response, "the token endpoint"))
+    assert "403" in said and "error code: 1020" in said and "cf-ray abc" in said
+
+
+def test_an_answer_line_never_repeats_what_was_sent() -> None:
+    from urllib.parse import quote, urlencode
+
+    from authfi._protocol.answer_line import answer_line
+
+    secret = "sk+client/secret=0123456789"
+    body = urlencode({"grant_type": "client_credentials", "client_secret": secret}).encode()
+    for echoed in (secret, quote(secret, safe=""), body.decode()):
+        assert "0123456789" not in answer_line(403, f"blocked: {echoed}".encode(), {}, body)
+    assert "sk+client" not in answer_line(403, ("x" * 190 + secret).encode(), {}, body)
+    assert "tok_abcdefgh" not in answer_line(401, b"no: tok_abcdefgh", {"Authorization": "Bearer tok_abcdefgh"}, b"")
+    assert answer_line(201, b'{"refresh_token":"rt_1234567890"}', {}, body) == ""
+    assert answer_line(400, b'{"detail":"rt_1234567890"}', {}, body) == "a JSON answer"
+    assert answer_line(403, b"a\x1b[31mred", {}, b"") == "a [31mred"

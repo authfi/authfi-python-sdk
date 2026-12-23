@@ -107,6 +107,8 @@ class HttpResponse:
     url: str
     request_id: str
     dropped_header: str | None = None
+    #: An error answer's first line with what was sent taken out.
+    line: str = ""
 
     def header(self, name: str) -> str | None:
         """The first value of header ``name`` (case-insensitive), or ``None``."""

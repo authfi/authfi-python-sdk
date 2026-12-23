@@ -67,11 +67,20 @@ def with_answer(error: AuthFIError, response: HttpResponse) -> AuthFIError:
     return error
 
 
+def _answer(response: HttpResponse) -> str:
+    """What an answer with no error code said (:func:`answer_line`), and the ids that find it."""
+    ids = [f"request id {response.answer_request_id}"]
+    ray = response.header("CF-Ray")
+    if ray:
+        ids.append(f"cf-ray {ray}")
+    return (f": {response.line}" if response.line else "") + f" ({', '.join(ids)})"
+
+
 def describe(response: HttpResponse, what: str) -> TransportError:
     """A response with no error envelope, as a :class:`TransportError` naming what failed."""
     retryable = response.status in (429, 502, 503, 504)
     error = TransportError(
-        f"{what} answered HTTP {response.status} with no error code",
+        f"{what} answered HTTP {response.status} with no error code{_answer(response)}",
         code="unexpected_response",
         retryable=retryable,
         status=response.status,

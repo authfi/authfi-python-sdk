@@ -160,7 +160,7 @@ class GatewayServer:
             if self.status == 401:
                 return httpx.Response(401, headers={"WWW-Authenticate": 'Bearer error="invalid_token"'})
             return json_response({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}})
-        if request.url.path == "/elsewhere":
+        if request.url.path == "/gateway/mcp/elsewhere":
             return httpx.Response(302, headers={"Location": "https://evil.example/"})
         return self.platform(request)
 
@@ -186,7 +186,7 @@ def test_the_client_sends_the_credential_ids_and_no_redirects(
     assert sent.headers["x-request-id"].startswith("run-")  # the agent's run, then the call's number
     assert "traceparent" not in sent.headers  # no step and no span: none is made up
     assert sent.headers["user-agent"].startswith("authfi-python/")
-    assert client.get(platform.issuer + "/elsewhere").status_code == 302  # not followed
+    assert client.get(gateway.mcp_url + "/elsewhere").status_code == 302  # not followed
     with pytest.raises(ConfigurationError):
         client.get("https://evil.example/steal")
 
