@@ -14,6 +14,7 @@ import os
 import re
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
+from authfi._install import install_hint
 from authfi.errors import ConfigurationError
 
 if TYPE_CHECKING:
@@ -49,10 +50,7 @@ def _adapter(module: str, extra: str) -> Any:
     try:
         return importlib.import_module(module)
     except ImportError as error:
-        raise ConfigurationError(
-            f"{module} needs its framework installed: install the SDK's {extra} extra, see "
-            f"https://github.com/authfi/authfi-python-sdk#install ({error})"
-        ) from error
+        raise ConfigurationError(f"{module} needs its framework installed: {install_hint(extra)} ({error})") from error
 
 
 class FrameworkCredential:

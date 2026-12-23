@@ -47,6 +47,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from typing_extensions import override
 
+from authfi._install import install_hint
+
 try:
     import anthropic
     import httpx
@@ -60,8 +62,7 @@ try:
     from pydantic import ConfigDict
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
     raise ImportError(
-        "authfi.llama_index needs LlamaIndex with its Anthropic and MCP packages: install the SDK's llama-index "
-        "extra, see https://github.com/authfi/authfi-python-sdk#install"
+        f"authfi.llama_index needs LlamaIndex with its Anthropic and MCP packages: {install_hint('llama-index')}"
     ) from exc
 
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for, httpx_of

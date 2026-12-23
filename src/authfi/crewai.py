@@ -60,6 +60,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
 
 from typing_extensions import override
 
+from authfi._install import install_hint
+
 try:
     import httpx
     from crewai import LLM
@@ -88,10 +90,7 @@ try:
     from mcp.types import Tool as MCPTool
     from pydantic import PrivateAttr
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError(
-        "authfi.crewai needs CrewAI with MCP: install the SDK's crewai extra, see "
-        "https://github.com/authfi/authfi-python-sdk#install"
-    ) from exc
+    raise ImportError(f"authfi.crewai needs CrewAI with MCP: {install_hint('crewai')}") from exc
 
 from authfi import _steps
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for

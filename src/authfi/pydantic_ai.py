@@ -47,6 +47,8 @@ from typing import TYPE_CHECKING, Any, Self, cast
 
 from typing_extensions import override
 
+from authfi._install import install_hint
+
 try:
     from anthropic import AsyncAnthropic
     from fastmcp.client.transports import StreamableHttpTransport
@@ -61,10 +63,7 @@ try:
     from pydantic_ai.settings import ModelSettings
     from pydantic_ai.toolsets.abstract import ToolsetTool
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError(
-        "authfi.pydantic_ai needs Pydantic AI with MCP: install the SDK's pydantic-ai extra, see "
-        "https://github.com/authfi/authfi-python-sdk#install"
-    ) from exc
+    raise ImportError(f"authfi.pydantic_ai needs Pydantic AI with MCP: {install_hint('pydantic-ai')}") from exc
 
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for, httpx_of
 from authfi._holds import Decided, Held, HeldCalls, text_of

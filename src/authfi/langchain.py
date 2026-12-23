@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from authfi import _langsmith_steps
 from authfi._adapters import agent_id_of, configure_langsmith, gateway_for
+from authfi._install import install_hint
 from authfi._protocol.ids import register_step_source
 from authfi.errors import ConfigurationError
 from authfi.tokens import AsyncTokenSource, TokenSource
@@ -30,10 +31,7 @@ from authfi.tokens import AsyncTokenSource, TokenSource
 try:
     import langchain_core  # noqa: F401  # pyright: ignore[reportUnusedImport]
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError(
-        "authfi.langchain needs langchain-core: install the SDK's langchain extra, see "
-        "https://github.com/authfi/authfi-python-sdk#install"
-    ) from exc
+    raise ImportError(f"authfi.langchain needs langchain-core: {install_hint('langchain')}") from exc
 
 if TYPE_CHECKING:
     from opentelemetry.sdk.trace import TracerProvider

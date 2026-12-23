@@ -27,13 +27,12 @@ import functools
 from collections.abc import Callable, Sequence
 from typing import ParamSpec, TypeVar, cast
 
+from authfi._install import install_hint
+
 try:
     from flask import Flask, Response, g, jsonify, request
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError(
-        "authfi.flask needs Flask: install the SDK's flask extra, see "
-        "https://github.com/authfi/authfi-python-sdk#install"
-    ) from exc
+    raise ImportError(f"authfi.flask needs Flask: {install_hint('flask')}") from exc
 
 from authfi._resource import (
     UNAVAILABLE,
