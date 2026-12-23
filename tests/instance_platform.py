@@ -89,6 +89,7 @@ class InstancePlatform(AgentPlatform):
     holder_refusals: list[str] = field(default_factory=list[str])
     #: When set, the attest route answers this after recording the body, whatever the evidence says.
     attest_answer: Callable[[], httpx.Response] | None = None
+    token_answer: Callable[[], httpx.Response] | None = None
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -270,6 +271,8 @@ class InstancePlatform(AgentPlatform):
     # --- the token endpoint -------------------------------------------------------------------------
 
     def _token(self, request: httpx.Request) -> httpx.Response:
+        if self.token_answer is not None:
+            return self.token_answer()
         if "oauth-client-attestation" not in request.headers:
             return super()._token(request)
         self.token_requests.append(request)

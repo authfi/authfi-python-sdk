@@ -68,6 +68,7 @@ from authfi._protocol.agent import (
 from authfi._protocol.discovery import ServerMetadata, ttl_from_headers
 from authfi._protocol.http import DOCUMENT_LIMIT, Flow, HttpRequest, HttpResponse, Retry
 from authfi._protocol.ids import link_step_owner
+from authfi._protocol.instance_backoff import AttestBackoff, SignInGate
 from authfi._protocol.oauth import ClientAuth, TokenResponse, client_credentials_request, parse_token_response
 from authfi.agents._legacy import LegacyAgentMixin, is_legacy_agent, legacy_agent_arguments
 from authfi.agents.keys import Signer, client_assertion
@@ -307,6 +308,7 @@ class _AgentBase:
         #: The key of the token whose headers were last made: what a gateway call signs its proof with.
         self._last_key: _dpop.DPoPKey | None = None
         self._bearer_warned = False
+        self._sign_ins = SignInGate(AttestBackoff())
 
     def _refuse_customer_resource(self, project: AuthFI | AsyncAuthFI, send_to: Sequence[str]) -> None:
         """The agent's own token is for AuthFI; a customer API's token is ``for_resource(...)``.
@@ -903,13 +905,15 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
     # --- its own token -------------------------------------------------------------------------------
 
     def _mint(self, resource: str | None) -> tuple[_Minted, float]:
+        hold = self._sign_ins.hold(resource, self._clock.monotonic(), self._clock.time())
         metadata = self.project.metadata()
         _check_agent_grant(metadata, self.key)
         key = self._proof_key(metadata, resource)
         request = client_credentials_request(
             metadata.token_endpoint, self._auth, resource=resource, dpop=self._signer(key)
         )
-        response = parse_token_response(self._send(request), "the token endpoint")
+        answered = self._send(request)
+        response = self._sign_ins.read(hold, answered, self._clock.monotonic(), self._clock.time())
         held = _dpop.bound_key(response, key)
         self._log.debug("minted a %s token for agent %s", "DPoP-bound" if held else "Bearer", self.agent_id)
         return self._minted(response, held)
@@ -1458,13 +1462,15 @@ class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
         return response
 
     async def _mint(self, resource: str | None) -> tuple[_Minted, float]:
+        hold = self._sign_ins.hold(resource, self._clock.monotonic(), self._clock.time())
         metadata = await self.project.metadata()
         _check_agent_grant(metadata, self.key)
         key = self._proof_key(metadata, resource)
         request = client_credentials_request(
             metadata.token_endpoint, self._auth, resource=resource, dpop=self._signer(key)
         )
-        response = parse_token_response(await self._send(request), "the token endpoint")
+        answered = await self._send(request)
+        response = self._sign_ins.read(hold, answered, self._clock.monotonic(), self._clock.time())
         held = _dpop.bound_key(response, key)
         self._log.debug("minted a %s token for agent %s", "DPoP-bound" if held else "Bearer", self.agent_id)
         return self._minted(response, held)

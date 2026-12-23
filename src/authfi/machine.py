@@ -21,7 +21,8 @@ from authfi._cache import AsyncCache, SyncCache
 from authfi._frameworks import CredentialKind, FrameworkCredential
 from authfi._log import warn_once
 from authfi._protocol.discovery import ServerMetadata
-from authfi._protocol.oauth import ClientAuth, client_credentials_request, parse_token_response
+from authfi._protocol.instance_backoff import AttestBackoff, SignInGate
+from authfi._protocol.oauth import ClientAuth, client_credentials_request
 from authfi.errors import ConfigurationError, NotSupportedError
 from authfi.gateway import AsyncGateway, Gateway
 from authfi.secret import Secret
@@ -153,6 +154,7 @@ class ClientCredentials(FrameworkCredential, TokenSource):
             warn_without_resource=warn_without_resource,
         )
         self.project = project
+        self._sign_ins = SignInGate(AttestBackoff())
         self._cache: SyncCache[Secret] = SyncCache(project.clock, max_entries=1)
         self._gateway: Gateway | None = None
 
@@ -175,13 +177,16 @@ class ClientCredentials(FrameworkCredential, TokenSource):
         """The current token: cached, renewed at two thirds of its lifetime, one mint at a time."""
 
         def mint() -> tuple[Secret, float]:
+            clock = self.project.clock
+            hold = self._sign_ins.hold(self._config.resource, clock.monotonic(), clock.time())
             metadata = self.project.metadata()
             check_grant(metadata, self._config.auth)
             request = client_credentials_request(
                 metadata.token_endpoint, self._config.auth, resource=self._config.resource, scope=self._config.scope
             )
             transport = self.project._transport  # pyright: ignore[reportPrivateUsage]
-            response = parse_token_response(transport.send(request), "the token endpoint")
+            answered = transport.send(request)
+            response = self._sign_ins.read(hold, answered, clock.monotonic(), clock.time())
             self.project.logger.debug("minted a client-credentials token for %s", self.client_id)
             return response.access_token, lifetime_for(response)
 
@@ -232,6 +237,7 @@ class AsyncClientCredentials(FrameworkCredential, AsyncTokenSource):
             warn_without_resource=warn_without_resource,
         )
         self.project = project
+        self._sign_ins = SignInGate(AttestBackoff())
         self._cache: AsyncCache[Secret] = AsyncCache(project.clock, max_entries=1)
         self._gateway: AsyncGateway | None = None
 
@@ -254,13 +260,16 @@ class AsyncClientCredentials(FrameworkCredential, AsyncTokenSource):
         """See :meth:`ClientCredentials.token`."""
 
         async def mint() -> tuple[Secret, float]:
+            clock = self.project.clock
+            hold = self._sign_ins.hold(self._config.resource, clock.monotonic(), clock.time())
             metadata = await self.project.metadata()
             check_grant(metadata, self._config.auth)
             request = client_credentials_request(
                 metadata.token_endpoint, self._config.auth, resource=self._config.resource, scope=self._config.scope
             )
             transport = self.project._transport  # pyright: ignore[reportPrivateUsage]
-            response = parse_token_response(await transport.send(request), "the token endpoint")
+            answered = await transport.send(request)
+            response = self._sign_ins.read(hold, answered, clock.monotonic(), clock.time())
             self.project.logger.debug("minted a client-credentials token for %s", self.client_id)
             return response.access_token, lifetime_for(response)
 

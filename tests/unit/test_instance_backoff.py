@@ -12,11 +12,12 @@ import pytest
 
 import authfi
 from authfi import ConfigurationError
-from authfi.errors import APIError, TransportError
+from authfi.errors import APIError, AuthFIError, OAuthError, TransportError
 from authfi.instance import AsyncInstanceAuth, AttestBackoff, InstanceAuth
+from authfi.tokens import TokenSource
 from tests.agent_platform import AGENT
 from tests.instance_platform import CHALLENGE, CONFIG, InstancePlatform
-from tests.support import FakeClock, json_response
+from tests.support import FakeClock, Platform, json_response
 
 NO_JITTER = AttestBackoff(rng=lambda low, high: high)
 
@@ -324,3 +325,91 @@ def test_a_local_error_is_not_held(platform: InstancePlatform, tmp_path: Path) -
 def test_a_backoff_that_cannot_work_is_refused(base: float, cap: float, unavailable: float) -> None:
     with pytest.raises(ConfigurationError):
         AttestBackoff(base=base, max=cap, unavailable_max=unavailable)
+
+
+# --- every sign-in, not only attestation ------------------------------------------------------------------
+
+
+def secret_client(platform: Platform, clock: FakeClock, answer: Callable[[], httpx.Response]) -> TokenSource:
+    platform.route("POST", "/oauth/token", lambda request: answer())
+    af = authfi.AuthFI(platform.issuer, http_client=platform.client(), clock=clock)
+    return af.client_credentials("app", authfi.Secret("s"), resource="api_orders", send_to=["https://api.example.com"])
+
+
+def refused(source: TokenSource, times: int = 20) -> list[OAuthError | APIError]:
+    caught: list[OAuthError | APIError] = []
+    for _ in range(times):
+        with pytest.raises((OAuthError, APIError)) as error:
+            source.token()
+        caught.append(error.value)
+    return caught
+
+
+@pytest.mark.parametrize(
+    ("status", "code"), [(401, "invalid_client"), (403, "access_denied"), (400, "unauthorized_client")]
+)
+def test_a_refused_token_request_is_held_and_asked_again_only_slowly(status: int, code: str) -> None:
+    platform, clock = Platform(), FakeClock()
+    source = secret_client(platform, clock, lambda: json_response({"error": code}, status))
+    errors = refused(source)
+    assert len(platform.calls("POST", "/oauth/token")) == 1
+    assert {(e.code, e.status) for e in errors} == {(code, status)}
+    assert "a person has to act" in errors[-1].message
+    for _ in range(100):  # a day of an app that keeps calling
+        clock.advance(864)
+        refused(source, 3)
+    assert len(platform.calls("POST", "/oauth/token")) == 101
+
+
+@pytest.mark.parametrize(("status", "retry_after", "wait"), [(429, "120", 120), (503, "120", 120), (429, "0", 1)])
+def test_retry_after_is_obeyed_on_a_token_request(status: int, retry_after: str, wait: float) -> None:
+    platform, clock = Platform(), FakeClock()
+    source = secret_client(
+        platform, clock, lambda: json_response({"error": "slow_down"}, status, {"Retry-After": retry_after})
+    )
+    refused(source)
+    clock.advance(wait - 0.1)
+    refused(source)
+    assert len(platform.calls("POST", "/oauth/token")) == 1
+    clock.advance(0.2)
+    refused(source)
+    assert len(platform.calls("POST", "/oauth/token")) == 2
+
+
+def test_an_export_does_not_sign_in_again_after_a_refusal() -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    from authfi import otel
+
+    platform, clock = Platform(), FakeClock()
+    source = secret_client(platform, clock, lambda: json_response({"error": "invalid_client"}, 401))
+    refused(source, 1)
+    exporter = otel.exporter(source)
+    for _ in range(10):
+        clock.advance(3600)  # the hold has ended: only the program's own call asks again
+        assert exporter.export([]) is SpanExportResult.FAILURE
+    exporter.shutdown()
+    assert len(platform.calls("POST", "/oauth/token")) == 1
+    refused(source, 1)
+    assert len(platform.calls("POST", "/oauth/token")) == 2
+
+
+def test_an_agent_stopped_after_it_started_is_not_asked_on_every_call(
+    platform: InstancePlatform, token_file: Path
+) -> None:
+    clock = FakeClock()
+    agent = connect(platform, token_file, clock)
+    agent.token()
+    platform.token_answer = refuse("invalid_client", 401)
+    clock.advance(3600)
+    rotate(platform, token_file)
+    before = len(platform.requests)
+    with pytest.raises(AuthFIError):
+        agent.token()
+    sent = len(platform.requests) - before
+    for _ in range(20):
+        with pytest.raises(AuthFIError):
+            agent.token()
+    assert len(platform.requests) - before == sent
+    agent.project.close()

@@ -1,8 +1,9 @@
 """How long an instance waits before it asks to be attested again after a refusal. No I/O.
 
-A refusal that needs a person (the configuration is not approved, the instance is observe-only) is terminal
-until that person acts, so the instance holds it and raises it again without sending a request. A platform that
-cannot answer, or that rate-limits, is held for a shorter time.
+A refused sign-in is held and raised again without sending a request. One that needs a person (the agent is
+stopped, its configuration is not approved, the instance is observe-only) is asked again only slowly, a rate limit
+waits its ``Retry-After``, and a platform that cannot answer is held for a shorter time. Attestation and every
+token request of a credential follow this.
 """
 
 from __future__ import annotations
@@ -13,13 +14,19 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
 
+from authfi._protocol.http import HttpResponse
 from authfi._protocol.instance import OBSERVE_ONLY_CODES
+from authfi._protocol.oauth import TokenResponse, parse_token_response
+from authfi._protocol.retry import parse_retry_after
 from authfi.errors import AuthFIError, ConfigurationError, TransportError
 
-__all__ = ["AttestBackoff", "AttestHold", "Kind", "classify", "note_retry_after"]
+__all__ = ["AttestBackoff", "AttestHold", "Kind", "SignInGate", "classify", "note_retry_after"]
 
-#: The refusal codes that stay until a person approves a configuration.
-TERMINAL_CODES = frozenset({"config_not_approved", *OBSERVE_ONLY_CODES})
+#: The refusal codes that stay until a person acts. Any 401 or 403 does too.
+TERMINAL_CODES = frozenset(
+    {"config_not_approved", "invalid_client", "unauthorized_client", "access_denied", *OBSERVE_ONLY_CODES}
+)
+_NEEDS_A_PERSON = "a person has to act: the agent may be stopped, or its configuration not approved"
 _RETRY_AFTER_KEY = "_retry_after"
 _MAX_DOUBLINGS = 30
 
@@ -61,14 +68,12 @@ class AttestBackoff:
         return ceiling * self.rng(0.5, 1.0)
 
 
-def classify(error: AuthFIError, *, observing: bool = False) -> Kind | None:
+def classify(error: AuthFIError) -> Kind | None:
     """What kind of failure ``error`` is, or ``None`` when no request was answered to hold (a local error)."""
     status = error.status
     if status == 429:
         return Kind.RATE_LIMITED
-    if error.code in TERMINAL_CODES and status is not None and 400 <= status < 500:
-        return Kind.TERMINAL
-    if observing and status == 401:
+    if status in (401, 403) or (error.code in TERMINAL_CODES and status is not None and 400 <= status < 500):
         return Kind.TERMINAL
     if status is not None and (status >= 500 or 400 <= status < 500):
         return Kind.TRANSIENT
@@ -100,17 +105,18 @@ class AttestHold:
         remaining = self._until - mono
         raise held_copy(error, remaining, wall + remaining)
 
-    def failed(self, error: AuthFIError, mono: float, *, observing: bool = False) -> None:
+    def failed(self, error: AuthFIError, mono: float) -> None:
         """Start or extend the wait after ``error``; an error nothing answered, or one already held, changes nothing."""
-        kind = classify(error, observing=observing)
+        kind = classify(error)
         if kind is None or error.__dict__.get("held"):
             return
         self._failures += 1
         cap = self.policy.max if kind is Kind.TERMINAL else self.policy.unavailable_max
         wait = self.policy.delay(self._failures, cap)
         advised = error.__dict__.get(_RETRY_AFTER_KEY)
-        if kind is Kind.RATE_LIMITED and isinstance(advised, int | float):
-            wait = min(float(advised), self.policy.max)
+        if isinstance(advised, int | float):
+            told = min(float(advised), self.policy.max)
+            wait = max(1.0, told) if kind is Kind.RATE_LIMITED else max(wait, told)
         self._until = mono + wait
         self._error = error
 
@@ -126,10 +132,54 @@ def held_copy(error: AuthFIError, remaining: float, next_at: float) -> AuthFIErr
     again = type(error).__new__(type(error))
     again.__dict__.update(error.__dict__)
     when = datetime.fromtimestamp(next_at, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    person = f"; {_NEEDS_A_PERSON}" if classify(error) is Kind.TERMINAL else ""
     again.args = (
-        f"{error.message} [held refusal: no request was sent; the next attempt is allowed in {remaining:.0f}s, "
-        f"at {when}]",
+        f"{error.message} [held refusal: no request was sent; the next attempt is allowed in "
+        f"{remaining:.0f}s, at {when}{person}]",
     )
     again.__dict__["held"] = True
     again.__dict__["retry_in"] = remaining
     return again
+
+
+class SignInGate:
+    """The sign-ins of one credential: a hold for each resource it asks tokens for, and whether one needs a person."""
+
+    def __init__(self, policy: AttestBackoff) -> None:
+        self.policy = policy
+        self._holds: dict[str, AttestHold] = {}
+        self._needs_a_person: AuthFIError | None = None
+
+    def hold(self, resource: str | None, mono: float, wall: float) -> AttestHold:
+        """The hold of ``resource``; raises its refusal while the wait lasts."""
+        hold = self._holds.setdefault(resource or "", AttestHold(self.policy))
+        hold.check(mono, wall)
+        return hold
+
+    def read(self, hold: AttestHold, response: HttpResponse, mono: float, wall: float) -> TokenResponse:
+        """The token endpoint's answer. A refusal is held, and raised."""
+        try:
+            answer = parse_token_response(response, "the token endpoint")
+        except AuthFIError as error:
+            note_retry_after(error, parse_retry_after(response.header("Retry-After"), wall))
+            hold.failed(error, mono)
+            self.refused(error)
+            raise
+        hold.succeeded()
+        self._needs_a_person = None
+        return answer
+
+    def refused(self, error: AuthFIError) -> None:
+        """Note a refused sign-in, so that nothing that runs by itself signs in again before the program does."""
+        if classify(error) is Kind.TERMINAL:
+            self._needs_a_person = error
+
+    def check_export(self) -> None:
+        """Raise when the last sign-in was refused until a person acts: trace export never signs in again by itself."""
+        error = self._needs_a_person
+        if error is None:
+            return
+        again = type(error).__new__(type(error))
+        again.__dict__.update(error.__dict__)
+        again.args = (f"{error.message} [{_NEEDS_A_PERSON}; trace export does not sign in again by itself]",)
+        raise again

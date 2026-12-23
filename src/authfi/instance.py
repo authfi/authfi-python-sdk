@@ -59,8 +59,8 @@ from authfi._protocol.instance import (
     parse_challenge,
     pop_claims,
 )
-from authfi._protocol.instance_backoff import AttestBackoff, AttestHold, note_retry_after
-from authfi._protocol.oauth import ACCESS_TOKEN_TYPE, ClientAuth, b64url, parse_token_response
+from authfi._protocol.instance_backoff import AttestBackoff, AttestHold, SignInGate, note_retry_after
+from authfi._protocol.oauth import ACCESS_TOKEN_TYPE, ClientAuth, b64url
 from authfi._protocol.retry import parse_retry_after
 from authfi._protocol.urls import origin_of
 from authfi._protocol.verify import unverified_claims
@@ -409,6 +409,7 @@ class InstanceAuth(AgentAuth):
     ) -> None:
         self._init(project, agent_id, cast("Signer", _InstanceSigner()), resource=resource, refresh_skew=refresh_skew)
         self._core = _Core(evidence, self.agent_id, project.issuer, config, image_digest, attest_backoff)
+        self._sign_ins = SignInGate(self._core.hold.policy)
         self._auth = ClientAuth.attested(self.agent_id, lambda: self._core.present(self._clock.time()))
 
     @classmethod
@@ -492,7 +493,8 @@ class InstanceAuth(AgentAuth):
                     self._renewed(self.project.resolve_api_origin())
                 )
             except AuthFIError as error:
-                core.hold.failed(error, self._clock.monotonic(), observing=core.config.is_observe)
+                core.hold.failed(error, self._clock.monotonic())
+                self._sign_ins.refused(error)
                 raise
             core.hold.succeeded()
         self._log.debug("instance %s of agent %s attested", attestation.instance_id, self.agent_id)
@@ -504,6 +506,7 @@ class InstanceAuth(AgentAuth):
             raise NotSupportedError(
                 "client_credentials", "This AuthFI project does not offer the client credentials grant."
             )
+        hold = self._sign_ins.hold(resource, self._clock.monotonic(), self._clock.time())
         attestation = self._attest()
         endpoint = metadata.token_endpoint
 
@@ -515,7 +518,7 @@ class InstanceAuth(AgentAuth):
         if _needs_nonce(response.status, response.json_object()):
             response = self._send(attested())
             _dpop.nonces.remember(endpoint, response.header("DPoP-Nonce"))
-        parsed = parse_token_response(response, "the token endpoint")
+        parsed = self._sign_ins.read(hold, response, self._clock.monotonic(), self._clock.time())
         self._log.debug("minted an instance token for agent %s", self.agent_id)
         return self._minted(parsed, self._core.key())
 
@@ -555,6 +558,7 @@ class AsyncInstanceAuth(AsyncAgentAuth):
             project, agent_id, cast("Signer", _InstanceSigner()), resource=resource, refresh_skew=refresh_skew
         )
         self._core = _Core(evidence, self.agent_id, project.issuer, config, image_digest, attest_backoff)
+        self._sign_ins = SignInGate(self._core.hold.policy)
         self._auth = ClientAuth.attested(self.agent_id, lambda: self._core.present(self._clock.time()))
 
     @classmethod
@@ -635,7 +639,8 @@ class AsyncInstanceAuth(AsyncAgentAuth):
                     self._renewed(origin)
                 )
             except AuthFIError as error:
-                core.hold.failed(error, self._clock.monotonic(), observing=core.config.is_observe)
+                core.hold.failed(error, self._clock.monotonic())
+                self._sign_ins.refused(error)
                 raise
             core.hold.succeeded()
         self._log.debug("instance %s of agent %s attested", attestation.instance_id, self.agent_id)
@@ -647,6 +652,7 @@ class AsyncInstanceAuth(AsyncAgentAuth):
             raise NotSupportedError(
                 "client_credentials", "This AuthFI project does not offer the client credentials grant."
             )
+        hold = self._sign_ins.hold(resource, self._clock.monotonic(), self._clock.time())
         attestation = await self._attest()
         endpoint = metadata.token_endpoint
 
@@ -658,7 +664,7 @@ class AsyncInstanceAuth(AsyncAgentAuth):
         if _needs_nonce(response.status, response.json_object()):
             response = await self._send(await attested())
             _dpop.nonces.remember(endpoint, response.header("DPoP-Nonce"))
-        parsed = parse_token_response(response, "the token endpoint")
+        parsed = self._sign_ins.read(hold, response, self._clock.monotonic(), self._clock.time())
         self._log.debug("minted an instance token for agent %s", self.agent_id)
         return self._minted(parsed, self._core.key())
 

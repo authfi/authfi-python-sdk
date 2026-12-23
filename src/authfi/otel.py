@@ -150,6 +150,11 @@ class _CurrentToken(AuthBase):
 
     def _headers(self, url: str) -> dict[str, str]:
         source = self._source
+        # an agent's view of one resource signs in as the agent does
+        owner = cast("Any", getattr(source, "_agent", source))
+        sign_ins = getattr(owner, "_sign_ins", None)
+        if sign_ins is not None:
+            sign_ins.check_export()
         if isinstance(source, TokenSource):
             return source.headers("POST", url)
         future = asyncio.run_coroutine_threadsafe(source.headers("POST", url), self._loop_for())

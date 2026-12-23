@@ -5,6 +5,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [0.3.0]
 
+### Sign-in
+
+- A refused sign-in is held and raised again without sending a request, for token requests as for attestation. A 401
+  or 403, or a stopped agent or configuration, is asked again only slowly, and the error says a person has to act.
+- `Retry-After` on a token request is obeyed, up to the longest wait.
+- A trace export does not sign in again after such a refusal: only the program's own calls do.
+
 ### Gateway addresses
 
 - A request stopped by the network in front of AuthFi says so, with the reference to quote.
