@@ -182,11 +182,23 @@ def test_only_the_llm_door_is_a_model_route() -> None:
 def test_a_lookalike_of_the_llm_door_is_not_the_llm_door(gw: AgentGateway, key: AgentKey) -> None:
     with AuthFI(gw.issuer) as af:
         gateway = Gateway(af, af.agent(AGENT, key))
-        assert gateway.source_for(gw.issuer + "/gateway/llmx/v1/messages") is gateway.source
         assert gateway.source_for("https://evil.example" + "/gateway/llm/v1/messages") is gateway.source
         with pytest.raises(ConfigurationError):
             gateway.source_for(gw.issuer + "/gateway/llm/v1/messages")  # no llm token: refused, not sent with /mcp's
         assert isinstance(gateway.http_client(), httpx.Client)
+
+
+@pytest.mark.parametrize(
+    "path", ["/apis/things", "/oauth/token", "/gateway", "/gateway/mcpx", "/gateway/llmx/v1/messages"]
+)
+def test_a_token_goes_to_its_own_door_only(gw: AgentGateway, key: AgentKey, path: str) -> None:
+    with AuthFI(gw.issuer) as af:
+        gateway = af.agent(AGENT, key).gateway()
+        with pytest.raises(ConfigurationError, match="is not a gateway address"):
+            gateway.source_for(gw.issuer + path)
+        with pytest.raises(ConfigurationError, match="is not a gateway address"):
+            gateway.http_client().get(gw.issuer + path)
+        assert not [r for r in gw.requests if r["path"] == path]
 
 
 @pytest.mark.parametrize(
@@ -236,3 +248,13 @@ def test_the_host_is_compared_as_a_url_does(gw: AgentGateway, key: AgentKey) -> 
         )
         for url in ("https://ACME.authfi.io/gateway/llm/v1/x", "https://acme.authfi.io:443/gateway/llm/v1/x"):
             assert gateway.source_for(url) is not gateway.source
+
+
+def test_an_answer_with_no_error_code_says_what_it_was() -> None:
+    from authfi._protocol.errors import describe
+    from authfi._protocol.http import HttpResponse
+
+    url = "https://acme.authfi.io/oauth/token"
+    response = HttpResponse(403, (("CF-Ray", "abc"),), b"error code: 1020\nmore", url, "r1")
+    said = str(describe(response, "the token endpoint"))
+    assert "403" in said and "error code: 1020" in said and "cf-ray abc" in said and "more" not in said

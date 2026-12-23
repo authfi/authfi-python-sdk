@@ -459,6 +459,29 @@ class _GatewayBase:
             raise ConfigurationError(f"{url} names its path in a form that could mean either door; use the plain path")
         return path == own.path or path.startswith(own.path + "/")
 
+    def _tool_origins(self) -> tuple[str, ...]:
+        raise NotImplementedError
+
+    def _require_tool_door(self, url: str) -> None:
+        """Refuse a URL on AuthFI's origins that is not the MCP door or the trace door: the MCP token goes to no other.
+
+        A URL on any other origin is left to the credential, which refuses it.
+        """
+
+        def origin(parts: Any) -> tuple[str, tuple[str, int | None]]:
+            return parts.scheme.lower(), _origin_host(parts)
+
+        parts = urlsplit(url)
+        own = urlsplit(self.mcp_url)
+        ours = [origin(own), *(origin(urlsplit(o)) for o in self._tool_origins())]
+        if origin(parts) not in ours:
+            return
+        doors = (own.path, own.path.removesuffix("/mcp") + "/otlp")
+        if origin(parts) != origin(own) or not any(parts.path == d or parts.path.startswith(d + "/") for d in doors):
+            raise ConfigurationError(
+                f"{url} is not a gateway address: this credential goes to {self.mcp_url} and {self.llm_url} only"
+            )
+
     def _no_llm_source(self, url: str) -> ConfigurationError:
         return ConfigurationError(
             f"{url} is on the LLM door, which takes a token minted for {self.llm_url}, and this credential has only "
@@ -643,9 +666,13 @@ class Gateway(_GatewayBase):
         """
         return Gateway(self.project, self.source, llm=source)
 
+    def _tool_origins(self) -> tuple[str, ...]:
+        return self.source.send_to
+
     def source_for(self, url: str) -> TokenSource:
         """The credential for the door ``url`` is at: the LLM door's own, or the MCP one. Never the other door's."""
         if not self._at_llm_door(url):
+            self._require_tool_door(url)
             return self.source
         if self._llm is None:
             raise self._no_llm_source(url)
@@ -870,9 +897,13 @@ class AsyncGateway(_GatewayBase):
         """See :meth:`Gateway.with_llm_source`."""
         return AsyncGateway(self.project, self.source, llm=source)
 
+    def _tool_origins(self) -> tuple[str, ...]:
+        return self.source.send_to
+
     def source_for(self, url: str) -> AsyncTokenSource:
         """See :meth:`Gateway.source_for`."""
         if not self._at_llm_door(url):
+            self._require_tool_door(url)
             return self.source
         if self._llm is None:
             raise self._no_llm_source(url)

@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [0.3.0]
 
+### Gateway addresses
+
+- A gateway sends each token to its own door only (`/gateway/mcp` and the trace door for the tools token,
+  `/gateway/llm` for the model token), and refuses any other URL on AuthFI's origins before anything is sent.
+
 ### Added
 
 - An instance holds a refused attestation instead of asking again on every call. After `config_not_approved` (or an

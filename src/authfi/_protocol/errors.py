@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from authfi._log import redact
 from authfi._protocol.http import HttpResponse
 from authfi.errors import (
     APIError,
@@ -67,11 +68,22 @@ def with_answer(error: AuthFIError, response: HttpResponse) -> AuthFIError:
     return error
 
 
+def _answer(response: HttpResponse) -> str:
+    """What an answer with no error code said: its first line, redacted, and the ids that find it."""
+    lines = redact(response.body[:1024].decode("utf-8", "replace")).splitlines()
+    line = lines[0].strip()[:200] if lines else ""
+    ids = [f"request id {response.answer_request_id}"]
+    ray = response.header("CF-Ray")
+    if ray:
+        ids.append(f"cf-ray {ray}")
+    return (f": {line}" if line else "") + f" ({', '.join(ids)})"
+
+
 def describe(response: HttpResponse, what: str) -> TransportError:
     """A response with no error envelope, as a :class:`TransportError` naming what failed."""
     retryable = response.status in (429, 502, 503, 504)
     error = TransportError(
-        f"{what} answered HTTP {response.status} with no error code",
+        f"{what} answered HTTP {response.status} with no error code{_answer(response)}",
         code="unexpected_response",
         retryable=retryable,
         status=response.status,
