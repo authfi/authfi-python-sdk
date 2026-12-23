@@ -50,6 +50,8 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from typing_extensions import override
 
+from authfi._install import install_hint
+
 try:
     import httpx
     from agents import AgentBase, Model, ModelSettings, RunConfig, RunContextWrapper, RunState
@@ -82,10 +84,7 @@ try:
     from mcp.types import Tool as MCPTool
     from openai import AsyncOpenAI
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError(
-        "authfi.openai_agents needs the OpenAI Agents SDK: install the SDK's openai-agents extra, see "
-        "https://github.com/authfi/authfi-python-sdk#install"
-    ) from exc
+    raise ImportError(f"authfi.openai_agents needs the OpenAI Agents SDK: {install_hint('openai-agents')}") from exc
 
 from authfi import _steps
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for, httpx_of

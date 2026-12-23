@@ -46,6 +46,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 import httpx
 
 from authfi import _bus, _setup
+from authfi._install import install_hint
 from authfi._protocol.register import parse_registration, registration_request
 from authfi._protocol.verify import unverified_claims
 from authfi.client import AuthFI
@@ -196,8 +197,7 @@ class KeyringVault:
 
 _NO_STORE = (
     "authfi login keeps your refresh token in the operating system's credential store and will not write it to a "
-    "file: {why}. Install the keyring package (install the SDK's login extra, see "
-    "https://github.com/authfi/authfi-python-sdk#install); on Linux it needs a Secret Service "
+    "file: {why}. Install the keyring package (" + install_hint("login") + "); on Linux it needs a Secret Service "
     "such as GNOME Keyring or KWallet."
 )
 
