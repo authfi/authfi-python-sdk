@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [0.3.0]
 
+### Coding tools
+
+- `authfi login` sets Codex up with `web_search = "disabled"` (web search runs at the model provider, outside the
+  gateway) and waits up to 30 s for `authfi token`. `authfi logout` gives both settings back.
+
 ### Gateway addresses
 
 - A request stopped by the network in front of AuthFi says so, with the reference to quote.
