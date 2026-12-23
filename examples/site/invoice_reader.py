@@ -8,6 +8,7 @@ import authfi
 
 
 async def main() -> None:
+    # site:begin
     af = authfi.connect_async()  # AUTHFI_* variables
     pai = af.pydantic_ai()
     steps = pai.export_steps()
@@ -18,6 +19,7 @@ async def main() -> None:
             toolsets=[tools],
             output_type=[str, Held],
         )
+    # site:end
         result = await agent.run("Read invoice 4411")
         while isinstance(result.output, Held):
             decisions = Decisions()

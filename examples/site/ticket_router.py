@@ -6,6 +6,7 @@ import authfi
 
 
 async def main() -> None:
+    # site:begin
     af = authfi.connect_async()  # AUTHFI_* variables
     oa = af.openai_agents()
     oa.configure_tracing()
@@ -16,6 +17,7 @@ async def main() -> None:
             model=oa.model("claude-haiku-5-5"),
             mcp_servers=[tools],
         )
+    # site:end
         config = oa.run_config()
         result = await Runner.run(
             agent, "Route ticket 4411", run_config=config

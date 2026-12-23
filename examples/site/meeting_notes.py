@@ -11,6 +11,7 @@ from authfi.langchain_hitl import AuthFIApprovalMiddleware
 
 async def main() -> None:
     af = authfi.connect_async()  # AUTHFI_* variables
+    # site:begin
     lc = af.langchain()
     steps = lc.export_steps()
     server = af.langgraph().connection()  # MCP gateway
@@ -23,6 +24,7 @@ async def main() -> None:
         checkpointer=InMemorySaver(),
         name="meeting-notes",
     )
+    # site:end
     state = await agent.ainvoke(
         {
             "messages": [

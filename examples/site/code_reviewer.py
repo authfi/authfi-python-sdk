@@ -6,6 +6,7 @@ import authfi
 
 
 async def main() -> None:
+    # site:begin
     af = authfi.connect_async()  # AUTHFI_* variables
     claude = af.claude_agent(approval_poll=True)
     options = await claude.options(
@@ -13,6 +14,7 @@ async def main() -> None:
         export_steps=True,
         agent_name="code-reviewer",
     )
+    # site:end
     async with ClaudeSDKClient(options) as client:
         await client.query("Review the open change")
         async for message in client.receive_response():

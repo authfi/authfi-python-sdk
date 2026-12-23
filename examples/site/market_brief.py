@@ -6,6 +6,7 @@ import authfi
 
 
 async def main() -> None:
+    # site:begin
     af = authfi.connect_async()  # AUTHFI_* variables
     crewai = af.crewai()
     steps = crewai.export_steps()
@@ -16,6 +17,7 @@ async def main() -> None:
         llm=crewai.llm("claude-haiku-5-5"),
         tools=await crewai.tools(),
     )
+    # site:end
     task = Task(
         description="Brief me on today's market",
         expected_output="Five bullet points",

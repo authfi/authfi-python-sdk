@@ -7,6 +7,7 @@ import authfi
 
 
 async def main() -> None:
+    # site:begin
     af = authfi.connect_async()  # AUTHFI_* variables
     adk = af.adk()
     steps = adk.export_steps()  # before the runner is built
@@ -15,6 +16,7 @@ async def main() -> None:
         instruction="Plan short trips.",
         model="claude-haiku-5-5",
     )
+    # site:end
     runner = InMemoryRunner(agent=agent, app_name="trips")
     session = await runner.session_service.create_session(
         app_name="trips", user_id="u1"

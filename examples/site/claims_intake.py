@@ -8,6 +8,7 @@ from authfi.langgraph import ask
 
 
 async def main() -> None:
+    # site:begin
     af = authfi.connect_async()  # AUTHFI_* variables
     lg = af.langgraph(approval_poll=True)  # a person approves
     steps = lg.export_steps()
@@ -17,6 +18,7 @@ async def main() -> None:
         checkpointer=InMemorySaver(),
         name="claims-intake",
     )
+    # site:end
     state = await graph.ainvoke(
         ask("File the new claim"),
         {"configurable": {"thread_id": "claim-1"}},

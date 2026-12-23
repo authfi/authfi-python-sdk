@@ -6,6 +6,7 @@ import authfi
 
 
 async def main() -> None:
+    # site:begin
     af = authfi.connect_async()  # AUTHFI_* variables
     llama = af.llama_index()
     steps = llama.export_steps()
@@ -15,6 +16,7 @@ async def main() -> None:
         tools=list(await llama.tools()),
         llm=llama.llm("claude-haiku-5-5"),
     )
+    # site:end
     async with llama.guard():
         answer = await agent.run(user_msg="How much leave?")
     print(answer)
