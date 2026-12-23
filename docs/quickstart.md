@@ -15,10 +15,10 @@ Your project's address is its issuer, for example `https://acme.authfi.io`. Ever
 ## 1. Install (1 minute)
 
 ```bash
-pip install "authfi[langgraph] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
+pip install "authfi[langgraph] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"
 ```
 
-Python 3.11 or later, and `git`. The extra brings the framework adapter and nothing else; `pip install "authfi @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"` alone is the core.
+Python 3.11 or later, and `git`. The extra brings the framework adapter and nothing else; `pip install "authfi @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"` alone is the core.
 
 ## 2. Register the agent once in the console (3 minutes)
 
@@ -122,7 +122,7 @@ app or the model says can approve the call: only the person's decision in AuthFI
 To see each framework step (which model call, which tool, how long) as well, send the steps to AuthFI:
 
 ```bash
-pip install "authfi[otel] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
+pip install "authfi[otel] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"
 ```
 
 ```python

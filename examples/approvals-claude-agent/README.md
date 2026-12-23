@@ -17,7 +17,7 @@ calls go through the AuthFI gateways, and a call that needs a person's approval 
 ## Run it
 
 ```bash
-pip install "authfi[claude-agent] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
+pip install "authfi[claude-agent] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"
 cp .env.example .env    # fill it in; the agent's key must be a file
 set -a; . ./.env; set +a
 python support_agent.py "Read the wiki contents of pallets/flask"
