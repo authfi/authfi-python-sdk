@@ -28,6 +28,8 @@ from authfi import (
     Secret,
     WaitTimeout,
 )
+from authfi._protocol.agent import token_lifetime
+from authfi._protocol.oauth import TokenResponse
 from authfi.agents import AgentAuth, AsyncAgentAuth, DelegatedToken
 from tests.agent_platform import AGENT, CIBA, AgentPlatform
 from tests.support import FakeClock, form_of
@@ -622,3 +624,8 @@ def test_delegated_token_is_a_token_source() -> None:
     from authfi import TokenSource
 
     assert issubclass(DelegatedToken, TokenSource)
+
+
+def test_an_opaque_token_answered_with_no_lifetime_is_kept_briefly() -> None:
+    assert token_lifetime(TokenResponse(access_token=Secret("opaque"), token_type="Bearer", expires_in=None), 0.0) == 60
+
