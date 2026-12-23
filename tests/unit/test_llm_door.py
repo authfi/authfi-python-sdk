@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -274,3 +275,46 @@ def test_an_answer_line_never_repeats_what_was_sent() -> None:
     assert answer_line(201, b'{"refresh_token":"rt_1234567890"}', {}, body) == ""
     assert answer_line(400, b'{"detail":"rt_1234567890"}', {}, body) == "a JSON answer"
     assert answer_line(403, b"a\x1b[31mred", {}, b"") == "a [31mred"
+
+
+def test_only_a_page_from_in_front_is_called_stopped() -> None:
+    from authfi._protocol.answer_line import stopped_in_front
+
+    said = stopped_in_front(403, "TEXT/HTML; charset=UTF-8", "abc-BOM", None)
+    assert "stopped in front of AuthFi" in said and said.endswith("abc-BOM")
+    assert stopped_in_front(403, "text/html", "abc", "r1") == ""  # AuthFi passed it on
+    assert stopped_in_front(403, "application/json", "abc", None) == ""
+    assert "reference" not in stopped_in_front(403, "text/html", "a b<c>", None)
+
+
+class _BlockPage(httpx.BaseTransport, httpx.AsyncBaseTransport):
+    """A network page in front of the gateway, compressed as such pages are."""
+
+    def _answer(self) -> httpx.Response:
+        body = gzip.compress(b"<html>This request was blocked</html>")
+        headers = {"content-type": "text/html", "content-encoding": "gzip", "cf-ray": "abc-BOM"}
+        return httpx.Response(403, headers=headers, stream=httpx.ByteStream(body))
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        return self._answer()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return self._answer()
+
+
+def test_a_request_stopped_in_front_says_so_through_the_client(gw: AgentGateway, key: AgentKey) -> None:
+    with AuthFI(gw.issuer) as af:
+        gateway = af.agent(AGENT, key).gateway()
+        with gateway.new_http_client() as client:
+            client._transport = _BlockPage()  # pyright: ignore[reportPrivateUsage]
+            response = client.post(gateway.mcp_url, json={})
+        assert response.status_code == 403 and "abc-BOM" in response.json()["error"]["message"]
+
+
+async def test_a_request_stopped_in_front_says_so_through_the_async_client(gw: AgentGateway, key: AgentKey) -> None:
+    async with AsyncAuthFI(gw.issuer) as af:
+        gateway = af.agent(AGENT, key).gateway()
+        async with gateway.new_http_client() as client:
+            client._transport = _BlockPage()  # pyright: ignore[reportPrivateUsage]
+            response = await client.post(gateway.mcp_url, json={})
+        assert response.status_code == 403 and response.json()["error"]["code"] == "request_blocked"
