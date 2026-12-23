@@ -2,7 +2,7 @@
 
 Run it::
 
-    pip install "authfi"
+    see README.md in this folder for the install command
     cp .env.example .env    # then fill it in
     python nightly_job.py
 """

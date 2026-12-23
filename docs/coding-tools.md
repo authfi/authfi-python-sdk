@@ -6,7 +6,7 @@ models and `<project origin>/gateway/mcp` for tools, and is given a command that
 key is written anywhere.
 
 ```bash
-pip install "authfi[login]"
+pip install "authfi[login] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
 authfi login --issuer https://acme.authfi.io
 ```
 

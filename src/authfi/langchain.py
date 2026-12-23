@@ -1,6 +1,6 @@
 """LangChain: the AuthFI AI gateway for any chat model, with a Claude model ready made.
 
-``pip install "authfi[langchain]"``
+Needs the ``langchain`` extra: https://github.com/authfi/authfi-python-sdk#install
 
 ::
 
@@ -30,7 +30,10 @@ from authfi.tokens import AsyncTokenSource, TokenSource
 try:
     import langchain_core  # noqa: F401  # pyright: ignore[reportUnusedImport]
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError("authfi.langchain needs langchain-core: pip install 'authfi[langchain]'") from exc
+    raise ImportError(
+        "authfi.langchain needs langchain-core: install the SDK's langchain extra, see "
+        "https://github.com/authfi/authfi-python-sdk#install"
+    ) from exc
 
 if TYPE_CHECKING:
     from opentelemetry.sdk.trace import TracerProvider

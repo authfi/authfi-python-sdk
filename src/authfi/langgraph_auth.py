@@ -35,7 +35,8 @@ try:
     from langgraph_sdk import Auth
 except ImportError as error:  # pragma: no cover - exercised by installing the core package alone
     raise ConfigurationError(
-        f"authfi.langgraph_auth needs langgraph-sdk: pip install 'authfi[langgraph-auth]' ({error})"
+        "authfi.langgraph_auth needs langgraph-sdk: install the SDK's langgraph-auth extra, see "
+        f"https://github.com/authfi/authfi-python-sdk#install ({error})"
     ) from error
 
 __all__ = ["auth_from_env", "create_auth", "resource_of"]

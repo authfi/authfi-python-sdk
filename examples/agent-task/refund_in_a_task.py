@@ -2,7 +2,7 @@
 
 Run it::
 
-    pip install "authfi[langgraph]"
+    see README.md in this folder for the install command
     cp .env.example .env    # then fill it in
     python refund_in_a_task.py 4411 "$PERSONS_ACCESS_TOKEN"
 """

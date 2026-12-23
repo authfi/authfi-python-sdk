@@ -1,6 +1,6 @@
 """LangGraph: the gateway's governed tools, refusals the model reads, and approvals through ``interrupt()``.
 
-``pip install "authfi[langgraph]"``
+Needs the ``langgraph`` extra: https://github.com/authfi/authfi-python-sdk#install
 
 ::
 
@@ -56,7 +56,10 @@ try:
     from langgraph.types import Command, interrupt
     from mcp.types import CallToolResult, TextContent
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError("authfi.langgraph needs LangGraph: pip install 'authfi[langgraph]'") from exc
+    raise ImportError(
+        "authfi.langgraph needs LangGraph: install the SDK's langgraph extra, see "
+        "https://github.com/authfi/authfi-python-sdk#install"
+    ) from exc
 
 from authfi import _steps
 from authfi._adapters import async_gateway_for

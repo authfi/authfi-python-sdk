@@ -1,6 +1,6 @@
 """FastAPI: protect routes with AuthFI access tokens.
 
-``pip install "authfi[fastapi]"``
+Needs the ``fastapi`` extra: https://github.com/authfi/authfi-python-sdk#install
 
 ::
 
@@ -30,7 +30,10 @@ try:
     from fastapi import FastAPI, HTTPException, Request
     from fastapi.responses import JSONResponse
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError("authfi.fastapi needs FastAPI: pip install 'authfi[fastapi]'") from exc
+    raise ImportError(
+        "authfi.fastapi needs FastAPI: install the SDK's fastapi extra, see "
+        "https://github.com/authfi/authfi-python-sdk#install"
+    ) from exc
 
 from authfi._resource import (
     UNAVAILABLE,

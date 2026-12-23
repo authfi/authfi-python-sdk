@@ -50,7 +50,8 @@ def _adapter(module: str, extra: str) -> Any:
         return importlib.import_module(module)
     except ImportError as error:
         raise ConfigurationError(
-            f"{module} needs its framework installed: pip install 'authfi[{extra}]' ({error})"
+            f"{module} needs its framework installed: install the SDK's {extra} extra, see "
+            f"https://github.com/authfi/authfi-python-sdk#install ({error})"
         ) from error
 
 

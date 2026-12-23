@@ -14,15 +14,18 @@ and one HTTP connection pool.
 ## Install
 
 ```bash
-pip install authfi
+pip install "authfi @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
 ```
+
+Install from GitHub until the registry release; pip needs `git` to do it.
 
 Python 3.11 or later. The dependencies are httpx, PyJWT and cryptography. A framework you use is an extra, and
 brings only that framework:
 
 ```bash
-pip install "authfi[langgraph]"     # or langchain-anthropic, openai-agents, claude-agent, adk, pydantic-ai, crewai,
-                                    # llama-index; fastapi and flask for APIs; otel to send steps to AuthFI
+# or langchain-anthropic, openai-agents, claude-agent, adk, pydantic-ai, crewai,
+# llama-index; fastapi and flask for APIs; otel to send steps to AuthFI
+pip install "authfi[langgraph] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
 ```
 
 ## A governed agent in 10 minutes
@@ -170,7 +173,7 @@ never pickles.
 
 ## Claude Code as yourself
 
-`pip install "authfi[login]"`, then `authfi login --issuer https://acme.authfi.io` signs you in once, and Claude Code
+`pip install "authfi[login] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"`, then `authfi login --issuer https://acme.authfi.io` signs you in once, and Claude Code
 takes its credential for the project's `/gateway/llm` door from an `apiKeyHelper` that starts the helper isolated, `"<absolute python> -I -m authfi token --resource llm"` (`authfi login` prints the line). The refresh
 token stays in your operating system's credential store. See [docs/claude-code.md](https://github.com/authfi/authfi-python-sdk/blob/main/docs/claude-code.md).
 

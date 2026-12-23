@@ -24,7 +24,8 @@ try:
     from opentelemetry.sdk.trace import Event, ReadableSpan, Span, SpanProcessor
 except ImportError as error:  # pragma: no cover - exercised by installing the core package alone
     raise ConfigurationError(
-        f"authfi.tracing needs the OpenTelemetry SDK: pip install 'authfi[otel]' ({error})"
+        "authfi.tracing needs the OpenTelemetry SDK: install the SDK's otel extra, see "
+        f"https://github.com/authfi/authfi-python-sdk#install ({error})"
     ) from error
 
 if TYPE_CHECKING:

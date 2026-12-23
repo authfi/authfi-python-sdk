@@ -1,6 +1,6 @@
 """Google ADK: the model's credential, the gateway's tools, approvals through ADK's tool confirmation.
 
-``pip install "authfi[adk]"``
+Needs the ``adk`` extra: https://github.com/authfi/authfi-python-sdk#install
 
 ::
 
@@ -59,7 +59,10 @@ try:
     from google.genai import types
     from pydantic import PrivateAttr
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError("authfi.adk needs Google ADK: pip install 'authfi[adk]'") from exc
+    raise ImportError(
+        "authfi.adk needs Google ADK: install the SDK's adk extra, see "
+        "https://github.com/authfi/authfi-python-sdk#install"
+    ) from exc
 
 from authfi import _steps
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for

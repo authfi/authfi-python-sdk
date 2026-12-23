@@ -6,7 +6,7 @@ records) see both.
 
 Run it::
 
-    pip install "authfi[fastapi]" uvicorn
+    see README.md in this folder for the install command
     cp .env.example .env    # then fill it in
     uvicorn assistant_api:app
 """
