@@ -25,7 +25,7 @@ models you may use: claude-sonnet-5-5, gpt-5
 | tool | model door | tool door |
 |---|---|---|
 | Claude Code | `~/.claude/settings.json` (`CLAUDE_CONFIG_DIR` moves it): `env.ANTHROPIC_BASE_URL` is `<origin>/gateway/llm` and `apiKeyHelper` runs `authfi token --resource llm` | `claude mcp add --transport http --scope user authfi <origin>/gateway/mcp` |
-| Codex | `~/.codex/config.toml` (`CODEX_HOME` moves it): `model_provider = "authfi"`, a `[model_providers.authfi]` table with `base_url` `<origin>/gateway/llm/v1` and `auth.command` running `authfi token --resource llm` | `[mcp_servers.authfi]` with `url` `<origin>/gateway/mcp` |
+| Codex | `~/.codex/config.toml` (`CODEX_HOME` moves it): `model_provider = "authfi"`, a `[model_providers.authfi]` table with `base_url` `<origin>/gateway/llm/v1` and `auth.command` running `authfi token --resource llm` (with `timeout_ms = 30000`), and `web_search = "disabled"` because web search runs at the model provider | `[mcp_servers.authfi]` with `url` `<origin>/gateway/mcp` |
 | OpenCode | `~/.config/opencode/opencode.json`: a provider `authfi` whose base URL and key come from the variables `authfi opencode` sets | `mcp.servers.authfi`, a remote server at `<origin>/gateway/mcp` |
 
 OpenCode has no command that prints a credential, so start it with `authfi opencode`: it runs OpenCode behind a

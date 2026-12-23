@@ -485,3 +485,19 @@ def test_a_repeated_key_in_a_settings_file_is_refused_because_a_rewrite_would_dr
     results = apply(context(home, Programs("claude")), config)
     assert results[CLAUDE_CODE].status == "skipped"
     assert path.read_bytes() == before
+
+
+def test_codex_web_search_is_off_and_logout_gives_back_the_persons_setting(home: Path, config: Path) -> None:
+    path = codex_file(home)
+    path.parent.mkdir()
+    original = 'web_search = "live"\nmodel = "gpt-5"\n\n[tools]\nview_image = true\n'
+    path.write_text(original, encoding="utf-8")
+    ctx = context(home, Programs("codex"))
+    apply(ctx, config)
+    apply(ctx, config)
+    parsed = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert parsed["web_search"] == "disabled"
+    assert parsed["model_provider"] == "authfi"
+    assert parsed["model_providers"]["authfi"]["auth"]["timeout_ms"] == 30_000
+    _setup.undo(ctx, config, ISSUER)
+    assert path.read_text(encoding="utf-8") == original

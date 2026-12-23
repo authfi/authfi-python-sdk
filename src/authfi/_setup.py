@@ -12,7 +12,8 @@ Claude Code           ``~/.claude/settings.json``: ``env`` carries    ``claude m
                       ``ANTHROPIC_BASE_URL``, ``apiKeyHelper`` runs
                       ``authfi token``
 Codex                 ``~/.codex/config.toml``: a ``model_provider``  an ``mcp_servers`` entry
-                      whose ``auth.command`` runs ``authfi token``
+                      whose ``auth.command`` runs ``authfi token``,
+                      and ``web_search = "disabled"``
 OpenCode              ``opencode.json``: a provider whose base URL    a remote entry in ``mcp``
                       and key come from the variables ``authfi
                       opencode`` sets for it
@@ -438,7 +439,14 @@ def _toml_string(value: str) -> str:
     return json.dumps(value)
 
 
-_ROOT_PROVIDER = re.compile(r"^\s*model_provider\s*=")
+#: The top-level Codex keys ``authfi login`` sets: the entry each replaced line is kept under in ``setup.json``, and
+#: the value written. Web search is a tool the model provider runs itself, so it is off through the gateway.
+_CODEX_ROOT = (
+    ("model_provider", "previous_root_line", ENTRY, re.compile(r"^\s*model_provider\s*=")),
+    ("web_search", "previous_web_search_line", "disabled", re.compile(r"^\s*web_search\s*=")),
+)
+#: How long Codex waits for ``authfi token``; its own default of 5 s is shorter than a cold start with a refresh.
+_CODEX_TOKEN_TIMEOUT_MS = 30_000
 _HEADER = re.compile(r"^\s*\[")
 
 
@@ -457,6 +465,18 @@ def _strip_block(lines: list[str]) -> tuple[list[str], bool]:
     return lines[:start] + lines[end + 1 :], True
 
 
+def _restore_root_lines(lines: list[str], previous: Mapping[str, Any]) -> None:
+    """Put back, in place, every top-level line an earlier login replaced, and drop the ones it added."""
+    for _, record, _, pattern in _CODEX_ROOT:
+        for i, line in enumerate(lines):
+            if line.rstrip().endswith(_ROOT_MARK) and pattern.match(line):
+                if previous.get(record) is None:
+                    del lines[i]
+                else:
+                    lines[i] = previous[record]
+                break
+
+
 def _codex_block(issuer: str, command: str, args: Sequence[str]) -> list[str]:
     return [
         _BEGIN,
@@ -468,6 +488,7 @@ def _codex_block(issuer: str, command: str, args: Sequence[str]) -> list[str]:
         f"[model_providers.{ENTRY}.auth]",
         f"command = {_toml_string(command)}",
         "args = [" + ", ".join(_toml_string(a) for a in args) + "]",
+        f"timeout_ms = {_CODEX_TOKEN_TIMEOUT_MS}",
         "",
         f"[mcp_servers.{ENTRY}]",
         f"url = {_toml_string(issuer + '/gateway/mcp')}",
@@ -494,29 +515,24 @@ def _apply_codex(
         raise _Refused(f"cannot read {path}: {getattr(exc, 'strerror', None) or exc}") from exc
     lines, newline = _split_lines(text)
     lines, _ = _strip_block(lines)
-    # the managed root line from an earlier login is put back to what it replaced before this one is made
-    previous_line: str | None = earlier.get("previous_root_line")
-    for i, line in enumerate(lines):
-        if line.rstrip().endswith(_ROOT_MARK) and _ROOT_PROVIDER.match(line):
-            if previous_line is None:
-                del lines[i]
-            else:
-                lines[i] = previous_line
-            break
+    # the managed root lines from an earlier login are put back to what they replaced before these are made
+    _restore_root_lines(lines, earlier)
     clean = newline.join(lines)
     data = _parse_toml(clean, path)
     if ENTRY in cast("dict[str, Any]", data.get("model_providers") or {}) or ENTRY in cast(
         "dict[str, Any]", data.get("mcp_servers") or {}
     ):
         raise _Refused(f"{path} already has an entry named {ENTRY} of its own, so it was left alone")
-    root_at = next((i for i, line in enumerate(lines) if _HEADER.match(line)), len(lines))
-    existing = next((i for i in range(root_at) if _ROOT_PROVIDER.match(lines[i])), None)
-    managed = f"model_provider = {_toml_string(ENTRY)} {_ROOT_MARK}"
-    previous_line = lines[existing] if existing is not None else None
-    if existing is not None:
-        lines[existing] = managed
-    else:
-        lines.insert(0, managed)
+    replaced: dict[str, str | None] = {}
+    for key, record, value, pattern in _CODEX_ROOT:
+        root_at = next((i for i, line in enumerate(lines) if _HEADER.match(line)), len(lines))
+        existing = next((i for i in range(root_at) if pattern.match(lines[i])), None)
+        managed = f"{key} = {_toml_string(value)} {_ROOT_MARK}"
+        replaced[record] = lines[existing] if existing is not None else None
+        if existing is not None:
+            lines[existing] = managed
+        else:
+            lines.insert(0, managed)
     while lines and lines[-1] == "":
         lines.pop()
     command = sys.executable
@@ -524,13 +540,15 @@ def _apply_codex(
     out = newline.join([*lines, "", *block, ""])
     check = _parse_toml(out, path)
     provider = cast("dict[str, Any]", cast("dict[str, Any]", check.get("model_providers", {})).get(ENTRY, {}))
-    if check.get("model_provider") != ENTRY or provider.get("base_url") != issuer + "/gateway/llm/v1":
+    root_set = all(check.get(key) == value for key, _, value, _ in _CODEX_ROOT)
+    if not root_set or provider.get("base_url") != issuer + "/gateway/llm/v1":
         raise _Refused(f"{path} could not be changed safely, so it was left alone")
     path.parent.mkdir(parents=True, exist_ok=True)
     _write_atomic(path, out)
-    entry = {"issuer": issuer, "file": str(path), "previous_root_line": previous_line}
+    entry = {"issuer": issuer, "file": str(path), **replaced}
     return entry, [
         f"model door: {issuer}/gateway/llm/v1 as model provider {ENTRY} (authfi token), in {path}",
+        "web search: off, because the model provider runs it itself and the gateway does not forward such tools",
         f"tool door: {issuer}/gateway/mcp as mcp server {ENTRY}; sign in to it from Codex's MCP settings first",
     ]
 
@@ -546,14 +564,7 @@ def _undo_codex(entry: Mapping[str, Any]) -> list[str]:
     notes: list[str] = []
     if not found:
         notes.append(f"the authfi block in {path} was changed or removed after login, so it was left as it is")
-    previous: str | None = entry.get("previous_root_line")
-    for i, line in enumerate(lines):
-        if line.rstrip().endswith(_ROOT_MARK) and _ROOT_PROVIDER.match(line):
-            if previous is None:
-                del lines[i]
-            else:
-                lines[i] = previous
-            break
+    _restore_root_lines(lines, entry)
     while lines and lines[-1] == "":
         lines.pop()
     out = newline.join([*lines, ""]) if lines else ""
