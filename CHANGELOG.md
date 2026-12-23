@@ -8,6 +8,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Gateway addresses
 
 - A request stopped by the network in front of AuthFi says so, with the reference to quote.
+- A delegated token from token exchange is used until it expires: when an exchange within `refresh_skew` of its expiry
+  fails, or answers a token that ends as soon, the held token serves and no second exchange is made for it.
+- When AuthFI says the person's sign-in has ended, `exchange()` and the delegated token raise `ConsentExpired` and
+  the token is not sent again. Any other refused exchange is tried again after 30 s.
+- A token answered with `expires_in` 0 is expired. One answered with no `expires_in` lasts to its `exp`, else 60 s.
 - A gateway sends each token to its own door only (`/gateway/mcp` and the trace door for the tools token,
   `/gateway/llm` for the model token), and refuses any other URL on AuthFI's origins before anything is sent.
 - An answer with no error code is reported with its status, request id, `CF-Ray` and, for an error page, its first
