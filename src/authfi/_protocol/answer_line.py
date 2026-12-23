@@ -33,7 +33,8 @@ def _strings(value: Any, depth: int = 0) -> Iterable[str]:
         for item in cast(dict[str, Any], value).values():
             yield from _strings(item, depth + 1)
     elif depth < 4 and isinstance(value, list):
-        for item in cast(list[Any], value):
+        entries: list[Any] = value  # pyright: ignore[reportUnknownVariableType]
+        for item in entries:
             yield from _strings(item, depth + 1)
 
 
