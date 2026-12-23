@@ -274,3 +274,16 @@ def test_an_answer_line_never_repeats_what_was_sent() -> None:
     assert answer_line(201, b'{"refresh_token":"rt_1234567890"}', {}, body) == ""
     assert answer_line(400, b'{"detail":"rt_1234567890"}', {}, body) == "a JSON answer"
     assert answer_line(403, b"a\x1b[31mred", {}, b"") == "a [31mred"
+
+
+def test_a_request_stopped_in_front_says_so(gw: AgentGateway, key: AgentKey) -> None:
+    from authfi._protocol.answer_line import stopped_in_front
+
+    said = stopped_in_front(403, "text/html; charset=UTF-8", "abc-BOM")
+    assert "stopped in front of AuthFi" in said and "abc-BOM" in said
+    assert stopped_in_front(403, "application/json", "abc") == ""
+    with AuthFI(gw.issuer) as af:
+        gateway = af.agent(AGENT, key).gateway()
+        response = httpx.Response(403, headers={"content-type": "text/html", "cf-ray": "abc-BOM"}, content=b"<html>")
+        gateway._as_refusal(response, gateway._say_stopped(response))  # pyright: ignore[reportPrivateUsage]
+        assert response.json()["error"]["code"] == "request_blocked"

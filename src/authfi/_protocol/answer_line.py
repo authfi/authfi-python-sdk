@@ -67,3 +67,10 @@ def answer_line(status: int, answer: bytes, sent_headers: Mapping[str, str], sen
         text = text.replace(value, "[redacted]")
     lines = redact(text).strip().splitlines()
     return _CONTROL.sub(" ", lines[0]).strip()[:200] if lines else ""
+
+
+def stopped_in_front(status: int, content_type: str | None, ray: str | None) -> str:
+    """What to say of a 403 that is a web page from the network in front of AuthFi, not an answer of AuthFi's."""
+    if status != 403 or not ray or not (content_type or "").startswith("text/html"):
+        return ""
+    return f"the request was stopped in front of AuthFi, before it reached the service; reference {redact(ray)}"

@@ -28,6 +28,7 @@ import httpx
 from authfi import _dpop
 from authfi._decision_span import record_decision
 from authfi._log import warn_once
+from authfi._protocol.answer_line import stopped_in_front
 from authfi._protocol.gateway import (
     APPROVAL_ARGUMENT,
     HOLD_MESSAGE,
@@ -615,6 +616,20 @@ class _GatewayBase:
         if "idempotency-key" not in request.headers:
             request.headers["Idempotency-Key"] = self._calls.key(call)
 
+    @staticmethod
+    def _say_stopped(response: Any) -> str:
+        """The words for a request stopped in front of AuthFi, or empty."""
+        headers = response.headers
+        return stopped_in_front(response.status_code, headers.get("content-type"), headers.get("cf-ray"))
+
+    @staticmethod
+    def _as_refusal(response: Any, said: str) -> None:
+        """Put ``said`` in the gateway's own shape, so a provider SDK or an MCP client shows it."""
+        response._content = json.dumps(
+            {"error": {"code": "request_blocked", "type": "request_blocked", "message": said}}
+        ).encode()
+        response.headers["content-type"] = "application/json"
+
     def _answered(self, response: httpx.Response) -> None:
         """Forget the key of a call the platform answered, so a later call that looks the same is a new one."""
         call = response.request.extensions.get("authfi_call")
@@ -713,6 +728,10 @@ class Gateway(_GatewayBase):
             self._stamp(request)
 
         def on_response(response: Any) -> None:
+            said = self._say_stopped(response)
+            if said:
+                response.read()
+                self._as_refusal(response, said)
             self._answered(response)
 
         return package.Client(
@@ -943,6 +962,10 @@ class AsyncGateway(_GatewayBase):
             self._stamp(request)
 
         async def on_response(response: Any) -> None:
+            said = self._say_stopped(response)
+            if said:
+                await response.aread()
+                self._as_refusal(response, said)
             self._answered(response)
 
         return package.AsyncClient(
