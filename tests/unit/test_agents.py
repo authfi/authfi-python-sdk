@@ -475,17 +475,17 @@ def test_a_failed_exchange_is_not_asked_again_on_every_call(
     assert len(platform.exchanges) == 3
 
 
-@pytest.mark.parametrize(("lifetime", "after"), [(0, 0), (None, 0)])
+@pytest.mark.parametrize("lifetime", [0, None])
 def test_a_zero_or_missing_lifetime_is_not_read_as_300_seconds(
-    agent: AgentAuth, platform: AgentPlatform, clock: FakeClock, lifetime: int | None, after: int
+    agent: AgentAuth, platform: AgentPlatform, clock: FakeClock, lifetime: int | None
 ) -> None:
     delegated = exchanged(agent, platform, lifetime)
     if lifetime == 0:
-        assert delegated.expires_at.timestamp() == pytest.approx(clock.time() + after)
+        assert abs(delegated.expires_at.timestamp() - clock.time()) < 1
         with pytest.raises(ConsentExpired):
             delegated.token()
     else:  # no expires_in: the token's own exp says
-        assert delegated.expires_at.timestamp() == pytest.approx(int(claims_of(delegated.token())["exp"]), abs=2)
+        assert abs(delegated.expires_at.timestamp() - int(claims_of(delegated.token())["exp"])) <= 2
 
 
 async def test_the_async_delegated_token_keeps_the_held_token_and_stops_asking(
