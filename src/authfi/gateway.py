@@ -620,14 +620,19 @@ class _GatewayBase:
     def _say_stopped(response: Any) -> str:
         """The words for a request stopped in front of AuthFi, or empty."""
         headers = response.headers
-        return stopped_in_front(response.status_code, headers.get("content-type"), headers.get("cf-ray"))
+        return stopped_in_front(
+            response.status_code, headers.get("content-type"), headers.get("cf-ray"), headers.get("x-request-id")
+        )
 
     @staticmethod
     def _as_refusal(response: Any, said: str) -> None:
         """Put ``said`` in the gateway's own shape, so a provider SDK or an MCP client shows it."""
+        # The page is never read: the caller closes it and this takes its place.
         response._content = json.dumps(
             {"error": {"code": "request_blocked", "type": "request_blocked", "message": said}}
         ).encode()
+        for name in ("content-length", "content-encoding", "transfer-encoding"):
+            response.headers.pop(name, None)
         response.headers["content-type"] = "application/json"
 
     def _answered(self, response: httpx.Response) -> None:
@@ -730,7 +735,7 @@ class Gateway(_GatewayBase):
         def on_response(response: Any) -> None:
             said = self._say_stopped(response)
             if said:
-                response.read()
+                response.close()
                 self._as_refusal(response, said)
             self._answered(response)
 
@@ -964,7 +969,7 @@ class AsyncGateway(_GatewayBase):
         async def on_response(response: Any) -> None:
             said = self._say_stopped(response)
             if said:
-                await response.aread()
+                await response.aclose()
                 self._as_refusal(response, said)
             self._answered(response)
 

@@ -72,7 +72,7 @@ def _answer(response: HttpResponse) -> str:
     """What an answer with no error code said (:func:`answer_line`), and the ids that find it."""
     ids = [f"request id {response.answer_request_id}"]
     ray = response.header("CF-Ray")
-    stopped = stopped_in_front(response.status, response.header("Content-Type"), ray)
+    stopped = stopped_in_front(response.status, response.header("Content-Type"), ray, response.header("X-Request-Id"))
     if stopped:
         return f": {stopped} ({ids[0]})"
     if ray:

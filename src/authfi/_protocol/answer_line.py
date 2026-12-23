@@ -69,8 +69,17 @@ def answer_line(status: int, answer: bytes, sent_headers: Mapping[str, str], sen
     return _CONTROL.sub(" ", lines[0]).strip()[:200] if lines else ""
 
 
-def stopped_in_front(status: int, content_type: str | None, ray: str | None) -> str:
-    """What to say of a 403 that is a web page from the network in front of AuthFi, not an answer of AuthFi's."""
-    if status != 403 or not ray or not (content_type or "").startswith("text/html"):
+#: A reference comes from a header and goes into logs: it is quoted only when it looks like one.
+_RAY = re.compile(r"[A-Za-z0-9-]{1,64}")
+
+
+def stopped_in_front(status: int, content_type: str | None, ray: str | None, request_id: str | None) -> str:
+    """What to say of a 403 that is a web page from the network in front of AuthFi; empty for any other answer.
+
+    AuthFi puts ``X-Request-Id`` on its own answers, including a model provider's page it passes on.
+    """
+    media = (content_type or "").split(";", 1)[0].strip().lower()
+    if status != 403 or not ray or request_id or media != "text/html":
         return ""
-    return f"the request was stopped in front of AuthFi, before it reached the service; reference {redact(ray)}"
+    words = "the request was stopped in front of AuthFi, before it reached the service"
+    return f"{words}; reference {ray}" if _RAY.fullmatch(ray) else words
