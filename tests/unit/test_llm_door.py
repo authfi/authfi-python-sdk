@@ -255,6 +255,22 @@ def test_an_answer_with_no_error_code_says_what_it_was() -> None:
     from authfi._protocol.http import HttpResponse
 
     url = "https://acme.authfi.io/oauth/token"
-    response = HttpResponse(403, (("CF-Ray", "abc"),), b"error code: 1020\nmore", url, "r1")
+    response = HttpResponse(403, (("CF-Ray", "abc"),), b"x", url, "r1", line="error code: 1020")
     said = str(describe(response, "the token endpoint"))
-    assert "403" in said and "error code: 1020" in said and "cf-ray abc" in said and "more" not in said
+    assert "403" in said and "error code: 1020" in said and "cf-ray abc" in said
+
+
+def test_an_answer_line_never_repeats_what_was_sent() -> None:
+    from urllib.parse import quote, urlencode
+
+    from authfi._protocol.answer_line import answer_line
+
+    secret = "sk+client/secret=0123456789"
+    body = urlencode({"grant_type": "client_credentials", "client_secret": secret}).encode()
+    for echoed in (secret, quote(secret, safe=""), body.decode()):
+        assert "0123456789" not in answer_line(403, f"blocked: {echoed}".encode(), {}, body)
+    assert "sk+client" not in answer_line(403, ("x" * 190 + secret).encode(), {}, body)
+    assert "tok_abcdefgh" not in answer_line(401, b"no: tok_abcdefgh", {"Authorization": "Bearer tok_abcdefgh"}, b"")
+    assert answer_line(201, b'{"refresh_token":"rt_1234567890"}', {}, body) == ""
+    assert answer_line(400, b'{"detail":"rt_1234567890"}', {}, body) == "a JSON answer"
+    assert answer_line(403, b"a\x1b[31mred", {}, b"") == "a [31mred"

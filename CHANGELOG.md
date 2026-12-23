@@ -9,6 +9,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 - A gateway sends each token to its own door only (`/gateway/mcp` and the trace door for the tools token,
   `/gateway/llm` for the model token), and refuses any other URL on AuthFI's origins before anything is sent.
+- An answer with no error code is reported with its status, request id, `CF-Ray` and, for an error page, its first
+  line with everything the request sent taken out.
 
 ### Added
 

@@ -19,7 +19,7 @@ import asyncio
 import logging
 import platform
 from collections.abc import Generator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, TypeVar, cast
 from urllib.parse import urlsplit
 
@@ -28,6 +28,7 @@ import httpx
 from authfi import _dpop
 from authfi._clock import Clock
 from authfi._log import warn_once
+from authfi._protocol.answer_line import answer_line
 from authfi._protocol.http import Attempt, Effect, HttpRequest, HttpResponse, Retry, Sleep, merge_headers
 from authfi._protocol.ids import inject_traceparent, request_id, trace_id_of
 from authfi._protocol.retry import Failure, RetryPolicy
@@ -213,9 +214,7 @@ class _Base:
             dropped,
             origin_of(response.url),
         )
-        return HttpResponse(
-            response.status, response.headers, response.body, response.url, response.request_id, dropped
-        )
+        return replace(response, dropped_header=dropped)
 
     @staticmethod
     def _dropped(sent: httpx.Request, response: HttpResponse) -> str | None:
@@ -234,7 +233,8 @@ class _Base:
         return None
 
     def _answer(self, sent: httpx.Request, raw: httpx.Response, body: bytes, rid: str) -> HttpResponse:
-        response = HttpResponse(raw.status_code, tuple(raw.headers.multi_items()), body, str(sent.url), rid)
+        line = answer_line(raw.status_code, body, sent.headers, sent.read())
+        response = HttpResponse(raw.status_code, tuple(raw.headers.multi_items()), body, str(sent.url), rid, line=line)
         if 300 <= raw.status_code < 400:
             raise TransportError(
                 f"{origin_of(str(sent.url))} answered a redirect (HTTP {raw.status_code}); the SDK follows none",
