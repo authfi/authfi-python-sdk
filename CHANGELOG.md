@@ -2,14 +2,13 @@
 
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
+Before 1.0 a minor version may break, with an entry here.
 
-## [0.3.0]
+## [0.3.0] - 2026-12-24
 
 ### Gateway addresses
 
 - A request stopped by the network in front of AuthFi says so, with the reference to quote.
-- A gateway sends each token to its own door only (`/gateway/mcp` and the trace door for the tools token,
-  `/gateway/llm` for the model token), and refuses any other URL on AuthFI's origins before anything is sent.
 - An answer with no error code is reported with its status, request id, `CF-Ray` and, for an error page, its first
   line with everything the request sent taken out.
 
@@ -49,6 +48,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking: the gateway's doors are under `/gateway`.** Tools are `<issuer>/gateway/mcp` and models
+  `<issuer>/gateway/llm`. An address written by hand must follow.
+- A gateway sends each token to its own door only (`/gateway/mcp` and the trace door for the tools token,
+  `/gateway/llm` for the model token), and refuses any other URL on AuthFI's origins before anything is sent.
 - The OpenAI Agents guardrail span no longer carries `authfi.guardrail.triggered`; its outcome is `authfi.step.outcome`.
 
 ## [0.2.0]

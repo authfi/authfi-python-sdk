@@ -19,7 +19,7 @@ In the AuthFI console, add a web application with the redirect URI `http://local
 (or your app's address) and the sign-out redirect `http://localhost:8000/`.
 
 ```bash
-pip install "authfi[fastapi] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce" uvicorn
+pip install "authfi[fastapi] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0" uvicorn
 cp .env.example .env    # fill it in
 set -a; . ./.env; set +a
 uvicorn fastapi_app:app --port 8000

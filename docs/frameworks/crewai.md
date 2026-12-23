@@ -1,7 +1,7 @@
 # CrewAI
 
 ```bash
-pip install "authfi[crewai] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"          # in its own environment
+pip install "authfi[crewai] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"          # in its own environment
 ```
 
 ```python
