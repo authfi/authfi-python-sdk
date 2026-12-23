@@ -29,9 +29,11 @@ def _is_json(text: str) -> bool:
 def _strings(value: Any, depth: int = 0) -> Iterable[str]:
     if isinstance(value, str):
         yield value
-    elif depth < 4 and isinstance(value, (dict, list)):
-        items: Any = cast(dict[str, Any], value).values() if isinstance(value, dict) else value
-        for item in cast(Iterable[Any], items):
+    elif depth < 4 and isinstance(value, dict):
+        for item in cast(dict[str, Any], value).values():
+            yield from _strings(item, depth + 1)
+    elif depth < 4 and isinstance(value, list):
+        for item in cast(list[Any], value):
             yield from _strings(item, depth + 1)
 
 
