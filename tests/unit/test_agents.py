@@ -28,6 +28,8 @@ from authfi import (
     Secret,
     WaitTimeout,
 )
+from authfi._protocol.agent import token_lifetime
+from authfi._protocol.oauth import TokenResponse
 from authfi.agents import AgentAuth, AsyncAgentAuth, DelegatedToken
 from tests.agent_platform import AGENT, CIBA, AgentPlatform
 from tests.support import FakeClock, form_of
@@ -347,7 +349,7 @@ def test_an_exchange_stops_when_the_persons_token_has_expired(
     agent: AgentAuth, platform: AgentPlatform, clock: FakeClock
 ) -> None:
     delegated = agent.exchange(person_token(platform, lifetime=250))
-    clock.advance(260)
+    clock.advance(310)
     with pytest.raises(ConsentExpired, match="sign in again"):
         delegated.token()
 
@@ -379,6 +381,129 @@ def test_an_exchange_the_policy_refuses(agent: AgentAuth, platform: AgentPlatfor
     assert caught.value.code == "access_denied"
     with pytest.raises(ConfigurationError):
         agent.exchange("raw-token")  # type: ignore[arg-type]
+
+
+def exchanged(agent: AgentAuth, platform: AgentPlatform, lifetime: int | None) -> DelegatedToken:
+    platform.exchange_expires_in = lifetime
+    return agent.exchange(person_token(platform, lifetime=3600))
+
+
+def stop_the_person(platform: AgentPlatform) -> None:
+    platform.exchange_refusal = "invalid_grant"
+    platform.exchange_description = (
+        "EIDENTITY018: the sign-in behind subject_token has ended; the person must sign in again"
+    )
+
+
+def test_a_token_that_ends_with_the_persons_own_is_used_until_it_expires(
+    agent: AgentAuth, platform: AgentPlatform, clock: FakeClock
+) -> None:
+    delegated = exchanged(agent, platform, 40)
+    first = delegated.token()
+    clock.advance(39)
+    assert delegated.token() == first
+    assert len(platform.exchanges) == 1
+    clock.advance(2)
+    delegated.token()
+    assert len(platform.exchanges) == 2
+
+
+def test_the_held_token_is_used_when_the_person_has_been_stopped_then_the_error_says_so(
+    agent: AgentAuth, platform: AgentPlatform, clock: FakeClock
+) -> None:
+    delegated = exchanged(agent, platform, 300)
+    first = delegated.token()
+    stop_the_person(platform)
+    clock.advance(250)
+    assert [delegated.token(), delegated.token()] == [first, first]
+    assert len(platform.exchanges) == 2
+    clock.advance(60)
+    for _ in range(3):
+        with pytest.raises(ConsentExpired, match="call exchange\\(\\) with their new token") as caught:
+            delegated.token()
+        assert caught.value.code == "invalid_grant"
+    with pytest.raises(ConsentExpired):
+        delegated.token(force=True)
+    assert len(platform.exchanges) == 2
+
+
+def test_a_stopped_person_is_refused_with_a_typed_error_at_the_first_exchange(
+    agent: AgentAuth, platform: AgentPlatform
+) -> None:
+    stop_the_person(platform)
+    with pytest.raises(ConsentExpired):
+        agent.exchange(person_token(platform))
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "subject_token verification failed",
+        "subject_token is about to expire; ask with a newer one",
+        "consent to this application was withdrawn",
+        "actor_token verification failed",
+    ],
+)
+def test_any_other_refusal_is_sent_again_after_a_wait_and_a_success_then_serves(
+    agent: AgentAuth, platform: AgentPlatform, clock: FakeClock, said: str
+) -> None:
+    delegated = exchanged(agent, platform, 300)
+    platform.exchange_refusal = "invalid_grant"
+    platform.exchange_description = said
+    clock.advance(245)
+    delegated.token()
+    clock.advance(29)
+    delegated.token()
+    assert len(platform.exchanges) == 2
+    platform.exchange_refusal = None
+    clock.advance(1)
+    delegated.token()
+    assert len(platform.exchanges) == 3
+
+
+def test_a_failed_exchange_is_not_asked_again_on_every_call(
+    agent: AgentAuth, platform: AgentPlatform, clock: FakeClock
+) -> None:
+    delegated = exchanged(agent, platform, 300)
+    platform.exchange_refusal = "access_denied"
+    clock.advance(301)
+    for _ in range(3):
+        with pytest.raises(OAuthError):
+            delegated.token()
+    assert len(platform.exchanges) == 2
+    platform.exchange_refusal = None
+    clock.advance(30)
+    delegated.token()
+    assert len(platform.exchanges) == 3
+
+
+@pytest.mark.parametrize("lifetime", [0, None])
+def test_a_zero_or_missing_lifetime_is_not_read_as_300_seconds(
+    agent: AgentAuth, platform: AgentPlatform, clock: FakeClock, lifetime: int | None
+) -> None:
+    delegated = exchanged(agent, platform, lifetime)
+    if lifetime == 0:
+        assert abs(delegated.expires_at.timestamp() - clock.time()) < 1
+        with pytest.raises(ConsentExpired):
+            delegated.token()
+    else:  # no expires_in: the token's own exp says
+        assert abs(delegated.expires_at.timestamp() - int(claims_of(delegated.token())["exp"])) <= 2
+
+
+async def test_the_async_delegated_token_keeps_the_held_token_and_stops_asking(
+    platform: AgentPlatform, key: AgentKey, clock: FakeClock
+) -> None:
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as aaf:
+        delegated = await aaf.agent(AGENT, key).exchange(person_token(platform, lifetime=3600))
+        first = await delegated.token()
+        stop_the_person(platform)
+        clock.advance(250)
+        assert [await delegated.token(), await delegated.token()] == [first, first]
+        clock.advance(60)
+        for _ in range(3):
+            with pytest.raises(ConsentExpired):
+                await delegated.token()
+        assert len(platform.exchanges) == 2
 
 
 # --- the action gate and approvals -----------------------------------------------------------------
@@ -499,3 +624,8 @@ def test_delegated_token_is_a_token_source() -> None:
     from authfi import TokenSource
 
     assert issubclass(DelegatedToken, TokenSource)
+
+
+def test_an_opaque_token_answered_with_no_lifetime_is_kept_briefly() -> None:
+    assert token_lifetime(TokenResponse(access_token=Secret("opaque"), token_type="Bearer", expires_in=None), 0.0) == 60
+

@@ -62,6 +62,7 @@ from authfi._protocol.agent import (
     take_over_request,
     task_details,
     task_request,
+    token_lifetime,
     transaction_token_request,
     transaction_token_url,
 )
@@ -356,9 +357,9 @@ class _AgentBase:
         return resource.strip() if resource else self.resource
 
     def _minted(self, response: TokenResponse, key: _dpop.DPoPKey | None) -> tuple[_Minted, float]:
-        lifetime = float(response.expires_in or 300)
+        lifetime = token_lifetime(response, self._clock.time())
         minted = _Minted(response.access_token, _capabilities(response), self._clock.time() + lifetime, key)
-        return minted, max(1.0, lifetime - self.refresh_skew)
+        return minted, max(min(1.0, lifetime), lifetime - self.refresh_skew)
 
     def _proof_key(self, metadata: ServerMetadata, resource: str | None) -> _dpop.DPoPKey | None:
         """The run key to bind a token for ``resource`` to: this process's, if the project accepts its algorithm.
@@ -534,14 +535,73 @@ class _AgentResource(TokenSource):
         return f"AgentAuth.for_resource({self._resource!r})"
 
 
+#: After an exchange fails, the next one waits this long.
+_RENEW_BACKOFF = 30.0
+
+#: The platform's code for an exchange refused because the sign-in behind ``subject_token`` has ended. It opens the
+#: description of the ``invalid_grant``.
+_SUBJECT_SIGN_IN_ENDED = "EIDENTITY018"
+
+
+def _sign_in_ended(error: OAuthError) -> OAuthError:
+    """That refusal as :class:`ConsentExpired`. Every other ``invalid_grant`` may pass later with the same token."""
+    if error.code != "invalid_grant" or not (error.description or "").startswith(_SUBJECT_SIGN_IN_ENDED):
+        return error
+    return ConsentExpired(
+        "invalid_grant",
+        f"{error.description}. Once they have signed in again, call exchange() with their new token",
+        error.status,
+        request_id=error.request_id,
+    )
+
+
+def _is_final(error: AuthFIError) -> bool:
+    return isinstance(error, ConsentExpired) and (error.description or "").startswith(_SUBJECT_SIGN_IN_ENDED)
+
+
+class _Renewal:
+    """When a delegated token may be exchanged again.
+
+    Once for each token it holds, and after a failure not until a wait ends. Once the person's sign-in has ended,
+    never.
+    """
+
+    __slots__ = ("_after", "_error")
+
+    def __init__(self) -> None:
+        self._after = 0.0
+        self._error: AuthFIError | None = None
+
+    def use_held(self, now: float, expires_at: float, force: bool) -> bool:
+        """``True`` to answer the held token without asking. Raises the last failure once that token has expired."""
+        if now >= self._after or (force and self._after != math.inf):
+            return False
+        if not force and now < expires_at:
+            return True
+        if self._error is None:
+            return False
+        raise self._error.with_traceback(None)
+
+    def succeeded(self, now: float, expires_at: float, skew: float) -> None:
+        # A token already within the skew ends with the person's own: another exchange would answer no longer one.
+        self._error = None
+        self._after = expires_at if expires_at - skew <= now else 0.0
+
+    def failed(self, error: AuthFIError, now: float) -> None:
+        self._error = error
+        self._after = math.inf if _is_final(error) else now + _RENEW_BACKOFF
+
+
 class DelegatedToken(TokenSource):
     """A token an agent holds to act for a person: ``sub`` is the person, ``act.sub`` the agent.
 
     - From CIBA (``via == "ciba"``) it is never renewed: the person's approval was for this token.
       ``refresh_skew`` before it expires, :meth:`token` raises :class:`ConsentExpired`, so no call
       is made with a token about to die. Acting for them again means asking them again.
-    - From token exchange (``via == "exchange"``) it is exchanged again while the person's own
-      token lives, and raises :class:`ConsentExpired` once it does not.
+    - From token exchange (``via == "exchange"``) it is exchanged again within ``refresh_skew`` of its expiry, and
+      the held token is used until it expires when that exchange fails or answers a token that ends as soon. It
+      raises :class:`ConsentExpired` once the person's sign-in has ended: they sign in again, and you call
+      ``exchange()`` with their new token.
 
     It does not print its token and does not pickle: a checkpoint stores an id, never a token.
     """
@@ -552,6 +612,7 @@ class DelegatedToken(TokenSource):
         "_destinations",
         "_lock",
         "_renew",
+        "_renewal",
         "_skew",
         "_time",
         "actor",
@@ -580,6 +641,7 @@ class DelegatedToken(TokenSource):
             link_step_owner(self, steps_of)
         self.via: Literal["ciba", "exchange"] = via
         self._renew = renew
+        self._renewal = _Renewal()
         self._skew = refresh_skew
         self._time = time
         self._destinations = destinations
@@ -592,8 +654,10 @@ class DelegatedToken(TokenSource):
     def _take(self, response: TokenResponse, key: _dpop.DPoPKey | None, agent_id: str) -> None:
         subject, actor, scopes = _labels(response.access_token.reveal(), agent_id)
         self.subject, self.actor = subject, actor
-        lifetime = float(response.expires_in or 300)
-        self._current = (response.access_token, self._time() + lifetime, response.scope or scopes, key)
+        now = self._time()
+        lifetime = token_lifetime(response, now)
+        self._current = (response.access_token, now + lifetime, response.scope or scopes, key)
+        self._renewal.succeeded(now, now + lifetime, self._skew)
 
     @property
     def send_to(self) -> tuple[str, ...]:
@@ -613,7 +677,8 @@ class DelegatedToken(TokenSource):
     def token(self, *, force: bool = False) -> str:
         """The current token; renewed (exchange) or refused (:class:`ConsentExpired`) near its expiry."""
         with self._lock:
-            token, expires_at, *_ = self._current
+            held = self._current
+            token, expires_at, *_ = held
             if not force and self._time() < expires_at - self._skew:
                 return token.reveal()
             if self._renew is None:
@@ -621,7 +686,20 @@ class DelegatedToken(TokenSource):
                     "expired_token",
                     f"the token acting for {self.subject} has run out, and only they can approve again",
                 )
-            self._take(*self._renew(), self.actor.id)
+            now = self._time()
+            if self._renewal.use_held(now, expires_at, force):
+                return token.reveal()
+            try:
+                self._take(*self._renew(), self.actor.id)
+                if self._current[1] <= self._time():
+                    raise ConsentExpired("expired_token", "the person's sign-in has run out; they must sign in again")
+            except AuthFIError as error:
+                now = self._time()
+                self._renewal.failed(error, now)
+                if not force and now < expires_at:
+                    self._current = held
+                    return token.reveal()
+                raise
             return self._current[0].reveal()
 
     def headers(self, method: str, url: str) -> dict[str, str]:
@@ -670,6 +748,7 @@ class AsyncDelegatedToken(AsyncTokenSource):
         "_destinations",
         "_lock",
         "_renew",
+        "_renewal",
         "_skew",
         "_time",
         "actor",
@@ -698,6 +777,7 @@ class AsyncDelegatedToken(AsyncTokenSource):
             link_step_owner(self, steps_of)
         self.via: Literal["ciba", "exchange"] = via
         self._renew = renew
+        self._renewal = _Renewal()
         self._skew = refresh_skew
         self._time = time
         self._destinations = destinations
@@ -710,8 +790,10 @@ class AsyncDelegatedToken(AsyncTokenSource):
     def _take(self, response: TokenResponse, key: _dpop.DPoPKey | None, agent_id: str) -> None:
         subject, actor, scopes = _labels(response.access_token.reveal(), agent_id)
         self.subject, self.actor = subject, actor
-        lifetime = float(response.expires_in or 300)
-        self._current = (response.access_token, self._time() + lifetime, response.scope or scopes, key)
+        now = self._time()
+        lifetime = token_lifetime(response, now)
+        self._current = (response.access_token, now + lifetime, response.scope or scopes, key)
+        self._renewal.succeeded(now, now + lifetime, self._skew)
 
     @property
     def send_to(self) -> tuple[str, ...]:
@@ -731,7 +813,8 @@ class AsyncDelegatedToken(AsyncTokenSource):
     async def token(self, *, force: bool = False) -> str:
         """See :meth:`DelegatedToken.token`."""
         async with self._lock:
-            token, expires_at, *_ = self._current
+            held = self._current
+            token, expires_at, *_ = held
             if not force and self._time() < expires_at - self._skew:
                 return token.reveal()
             if self._renew is None:
@@ -739,7 +822,20 @@ class AsyncDelegatedToken(AsyncTokenSource):
                     "expired_token",
                     f"the token acting for {self.subject} has run out, and only they can approve again",
                 )
-            self._take(*(await self._renew()), self.actor.id)
+            now = self._time()
+            if self._renewal.use_held(now, expires_at, force):
+                return token.reveal()
+            try:
+                self._take(*(await self._renew()), self.actor.id)
+                if self._current[1] <= self._time():
+                    raise ConsentExpired("expired_token", "the person's sign-in has run out; they must sign in again")
+            except AuthFIError as error:
+                now = self._time()
+                self._renewal.failed(error, now)
+                if not force and now < expires_at:
+                    self._current = held
+                    return token.reveal()
+                raise
             return self._current[0].reveal()
 
     async def headers(self, method: str, url: str) -> dict[str, str]:
@@ -1149,7 +1245,13 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
                 scope=scope,
                 dpop=self._signer(key),
             )
-            response = parse_token_response(self._send(request), "the token endpoint")
+            try:
+                response = parse_token_response(self._send(request), "the token endpoint")
+            except OAuthError as error:
+                ended = _sign_in_ended(error)
+                if ended is error:
+                    raise
+                raise ended from error
             return response, _dpop.bound_key(response, key)
 
         first, held = mint()
@@ -1639,7 +1741,13 @@ class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
                 scope=scope,
                 dpop=self._signer(key),
             )
-            response = parse_token_response(await self._send(request), "the token endpoint")
+            try:
+                response = parse_token_response(await self._send(request), "the token endpoint")
+            except OAuthError as error:
+                ended = _sign_in_ended(error)
+                if ended is error:
+                    raise
+                raise ended from error
             return response, _dpop.bound_key(response, key)
 
         first, held = await mint()

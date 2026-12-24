@@ -44,7 +44,7 @@ def lifetime_for(response: TokenResponse) -> float:
     """How long to keep a token: two thirds of its lifetime."""
     if response.expires_in is None:
         return _UNKNOWN_LIFETIME
-    return max(1.0, response.expires_in * 2 / 3)
+    return max(min(1.0, response.expires_in), response.expires_in * 2 / 3)
 
 
 def check_grant(metadata: ServerMetadata, auth: ClientAuth) -> None:

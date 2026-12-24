@@ -32,7 +32,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
 
 from authfi import _dpop
-from authfi._protocol.agent import KEY_MOVE_LIFETIME, KEY_MOVE_TYP, TaskDetails, task_details
+from authfi._protocol.agent import KEY_MOVE_LIFETIME, KEY_MOVE_TYP, TaskDetails, task_details, token_lifetime
 from authfi._protocol.ids import link_step_owner
 from authfi._protocol.oauth import TokenResponse
 from authfi.errors import ConfigurationError, ConsentExpired
@@ -155,7 +155,8 @@ class _TaskState:
         self._root: Secret | None = response.access_token
         self._key = key
         self._time = time
-        self._expires = time() + float(response.expires_in or 300)
+        now = time()
+        self._expires = now + token_lifetime(response, now)
         self._reset: list[contextvars.Token[bool]] = []
         self._handed_over = False
         # The framework exports its steps for the agent's credential; the task's calls name the step through it.
