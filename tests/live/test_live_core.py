@@ -41,6 +41,6 @@ def test_a_machine_token_for_authfi_itself(issuer: str) -> None:
     if not client_id or not secret:
         pytest.skip("AUTHFI_LIVE_CLIENT_ID and AUTHFI_LIVE_CLIENT_SECRET are not set")
     with AuthFI(issuer) as af:
-        credential = af.client_credentials(client_id, Secret(secret), resource="authfi-console")
+        credential = af.client_credentials(client_id, Secret(secret), resource=issuer + "/apis")
         token = credential.token()
         assert token.count(".") == 2
