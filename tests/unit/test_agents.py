@@ -381,6 +381,48 @@ def test_an_exchange_the_policy_refuses(agent: AgentAuth, platform: AgentPlatfor
         agent.exchange("raw-token")  # type: ignore[arg-type]
 
 
+def test_a_bound_exchange_for_a_customer_api_proves_every_call(agent: AgentAuth, platform: AgentPlatform) -> None:
+    platform.exchange_binds = True
+    delegated = agent.exchange(person_token(platform), resource="api_orders", send_to=[API], bind=True)
+    first = delegated.headers("GET", API + "/orders/7")
+    again = delegated.headers("GET", API + "/orders/7")
+    assert first["Authorization"].startswith("DPoP ")
+    proof = jwt.decode(first["DPoP"], options={"verify_signature": False})
+    assert (proof["htm"], proof["htu"]) == ("GET", API + "/orders/7")
+    assert proof["ath"]
+    assert first["DPoP"] != again["DPoP"]
+
+
+def test_an_exchange_for_a_customer_api_stays_bearer_unless_asked(agent: AgentAuth, platform: AgentPlatform) -> None:
+    delegated = agent.exchange(person_token(platform), resource="api_orders", send_to=[API])
+    headers = delegated.headers("GET", API + "/orders/7")
+    assert headers["Authorization"].startswith("Bearer ")
+    assert "DPoP" not in headers
+
+
+def test_a_bound_exchange_never_falls_back_to_bearer(agent: AgentAuth, platform: AgentPlatform) -> None:
+    with pytest.raises(OAuthError) as caught:
+        agent.exchange(person_token(platform), resource="api_orders", send_to=[API], bind=True)
+    assert caught.value.code == "dpop_binding_mismatch"
+
+
+async def test_the_async_bound_exchange_proves_every_call(
+    platform: AgentPlatform, key: AgentKey, clock: FakeClock
+) -> None:
+    platform.exchange_binds = True
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as aaf:
+        agent = aaf.agent(AGENT, key)
+        delegated = await agent.exchange(person_token(platform), resource="api_orders", send_to=[API], bind=True)
+        assert (await delegated.headers("GET", API + "/orders/7"))["Authorization"].startswith("DPoP ")
+
+
+def test_a_bound_exchange_needs_a_key(platform: AgentPlatform, key: AgentKey) -> None:
+    agent = AuthFI(platform.issuer, http_client=platform.client()).agent(AGENT, key, dpop=False)
+    with pytest.raises(ConfigurationError):
+        agent.exchange(person_token(platform), resource="api_orders", send_to=[API], bind=True)
+    assert platform.exchanges == []
+
+
 # --- the action gate and approvals -----------------------------------------------------------------
 
 

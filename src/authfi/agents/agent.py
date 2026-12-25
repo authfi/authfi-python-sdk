@@ -221,6 +221,14 @@ def _ciba_endpoint(metadata: ServerMetadata) -> str:
     return endpoint
 
 
+def _require_bound(held: _dpop.DPoPKey | None) -> None:
+    """Refuse a Bearer token when the caller asked for a bound one."""
+    if held is None:
+        raise OAuthError(
+            "dpop_binding_mismatch", "the token endpoint left the token unbound, and bind=True was asked", 200
+        )
+
+
 def _exchange_supported(metadata: ServerMetadata) -> None:
     if not metadata.supports_grant(TOKEN_EXCHANGE_GRANT):
         raise NotSupportedError("token_exchange", "This AuthFI project does not offer token exchange.")
@@ -360,12 +368,20 @@ class _AgentBase:
         minted = _Minted(response.access_token, _capabilities(response), self._clock.time() + lifetime, key)
         return minted, max(1.0, lifetime - self.refresh_skew)
 
-    def _proof_key(self, metadata: ServerMetadata, resource: str | None) -> _dpop.DPoPKey | None:
+    def _proof_key(self, metadata: ServerMetadata, resource: str | None, *, bind: bool = False) -> _dpop.DPoPKey | None:
         """The run key to bind a token for ``resource`` to: this process's, if the project accepts its algorithm.
 
-        Only a token for AuthFI itself is bound. One for a customer's API is a Bearer token: that API verifies it,
-        and an API verifying with this SDK does not take a proof.
+        A token for AuthFI itself is bound. One for a customer's API is a Bearer token, because that API verifies it,
+        unless the caller asks with ``bind``: then it is bound or nothing, never Bearer.
         """
+        if bind:
+            key = _dpop.key_for(metadata.dpop_signing_alg_values_supported) if self.dpop else None
+            if key is None:
+                raise ConfigurationError(
+                    "bind=True needs a DPoP key: the agent was made with dpop=False, or the project accepts no "
+                    "DPoP algorithm this process has"
+                )
+            return key
         if not self._project_ref.names_authfi(resource):
             return None
         if not self.dpop:
@@ -1124,6 +1140,7 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
         resource: str | None = None,
         scope: Sequence[str] | None = None,
         send_to: Sequence[str] = (),
+        bind: bool = False,
     ) -> DelegatedToken:
         """Act for the person whose token this is (RFC 8693): ``sub`` = them, ``act.sub`` = this agent.
 
@@ -1131,12 +1148,15 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
         as a :class:`~authfi.Secret`. The project's policy decides whether this agent may act for
         them; a refusal is :class:`~authfi.OAuthError` ``access_denied``. The result is exchanged
         again near its expiry, while their own token lives.
+
+        ``bind=True`` binds a token for a customer's API to this process's key (DPoP), for an API behind an AuthFI
+        API gateway: :meth:`~authfi.TokenSource.headers` then sends a fresh proof with each call.
         """
         chosen = self._resource(resource)
         destinations = self._check_destination_args(chosen, send_to)
         metadata = self.project.metadata()
         _exchange_supported(metadata)
-        key = self._proof_key(metadata, chosen)
+        key = self._proof_key(metadata, chosen, bind=bind)
 
         def mint() -> tuple[TokenResponse, _dpop.DPoPKey | None]:
             if isinstance(subject_token, Secret) and not _secret_alive(subject_token, self._clock.time()):
@@ -1150,7 +1170,10 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
                 dpop=self._signer(key),
             )
             response = parse_token_response(self._send(request), "the token endpoint")
-            return response, _dpop.bound_key(response, key)
+            held = _dpop.bound_key(response, key)
+            if bind:
+                _require_bound(held)
+            return response, held
 
         first, held = mint()
         delegated = DelegatedToken(
@@ -1614,13 +1637,14 @@ class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
         resource: str | None = None,
         scope: Sequence[str] | None = None,
         send_to: Sequence[str] = (),
+        bind: bool = False,
     ) -> AsyncDelegatedToken:
         """See :meth:`AgentAuth.exchange`."""
         chosen = self._resource(resource)
         destinations = self._check_destination_args(chosen, send_to)
         metadata = await self.project.metadata()
         _exchange_supported(metadata)
-        key = self._proof_key(metadata, chosen)
+        key = self._proof_key(metadata, chosen, bind=bind)
 
         async def mint() -> tuple[TokenResponse, _dpop.DPoPKey | None]:
             if isinstance(subject_token, Secret):
@@ -1640,7 +1664,10 @@ class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
                 dpop=self._signer(key),
             )
             response = parse_token_response(await self._send(request), "the token endpoint")
-            return response, _dpop.bound_key(response, key)
+            held = _dpop.bound_key(response, key)
+            if bind:
+                _require_bound(held)
+            return response, held
 
         first, held = await mint()
         delegated = AsyncDelegatedToken(
