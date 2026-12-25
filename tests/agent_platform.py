@@ -16,6 +16,7 @@ from typing import Any, cast
 import httpx
 import jwt
 
+from authfi._protocol.instance import jwk_thumbprint
 from tests.support import TENANT, Platform, fixture_json, form_of, json_response
 
 AGENT = "agt_test1"
@@ -39,6 +40,7 @@ class AgentPlatform(Platform):
     actor_audiences: list[Any] = field(default_factory=list[Any])
     bearer_audiences: list[Any] = field(default_factory=list[Any])  # the audience of each bearer an endpoint saw
     exchange_refusal: str | None = None
+    exchange_binds: bool = False
     approval_status: str | int = "pending"  # a status, or an HTTP status to answer
     approval_reads: int = 0
     approvals_opened: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
@@ -120,7 +122,7 @@ class AgentPlatform(Platform):
         form = form_of(request)
         grant = form.get("grant_type")
         if grant == EXCHANGE:
-            return self._exchange(form)
+            return self._exchange(form, request.headers.get("dpop"))
         error = self.check_assertion(form.get("client_assertion"), self.issuer + "/oauth/token")
         if error or form.get("client_id") != self.agent_id:
             return self.refuse(error or "invalid_client", 401)
@@ -166,7 +168,7 @@ class AgentPlatform(Platform):
             )
         )
 
-    def _exchange(self, form: dict[str, str]) -> httpx.Response:
+    def _exchange(self, form: dict[str, str], proof: str | None = None) -> httpx.Response:
         self.exchanges.append(form)
         if "client_id" in form or "client_assertion" in form:
             return self.refuse("invalid_client", 401)
@@ -190,11 +192,14 @@ class AgentPlatform(Platform):
             "tenant_id": TENANT,
             "jti": f"x-{len(self.exchanges)}",
         }
+        jkt = jwk_thumbprint(jwt.get_unverified_header(proof)["jwk"]) if proof and self.exchange_binds else None
+        if jkt:
+            claims["cnf"] = {"jkt": jkt}
         return json_response(
             {
                 "access_token": self.keys.sign(claims),
                 "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
-                "token_type": "Bearer",
+                "token_type": "DPoP" if jkt else "Bearer",
                 "expires_in": 300,
             }
         )

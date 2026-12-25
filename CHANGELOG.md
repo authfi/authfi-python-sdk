@@ -3,6 +3,13 @@
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `agent.exchange(..., bind=True)` binds a token for your own API behind an AuthFI API gateway to the process's key:
+  each call then carries its own DPoP proof. The token goes only to the origins named in `send_to`.
+
 ## [0.3.0]
 
 ### Coding tools

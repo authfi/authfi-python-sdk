@@ -166,6 +166,17 @@ The project's policy decides whether this agent may act for this person; a refus
 `OAuthError` `access_denied`. The token is exchanged again near its expiry, while the person's own
 token lives.
 
+For an API behind an AuthFI API gateway, bind the token to the process's key, so that each call carries its own
+DPoP proof:
+
+```python
+orders = agent.exchange(
+    Secret(persons_access_token), resource=GATEWAY_CLIENT_ID, send_to=["https://api.example.com"], bind=True
+)
+url = "https://api.example.com/orders/7"
+httpx.get(url, headers=orders.headers("GET", url))
+```
+
 A `DelegatedToken` is a `TokenSource`: it goes wherever the agent's own token goes. It does not
 print its token and does not pickle: a checkpoint stores the person's id, never their token.
 
