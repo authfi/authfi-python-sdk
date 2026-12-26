@@ -125,7 +125,7 @@ def test_a_pod_token_or_a_device_key_is_still_taken_first(monkeypatch: pytest.Mo
         ("iam-role", {}, True),
         ("container-role", {}, True),
         ("assume-role-with-web-identity", {}, True),
-        # AgentCore Runtime, as seen there: botocore's own provider name and these variable names (values made up), no keys.
+        # AgentCore Runtime: the provider name and variable names seen there (values made up), no keys.
         (
             "agentcore-workload-identity",
             {
