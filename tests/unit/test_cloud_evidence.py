@@ -125,7 +125,19 @@ def test_a_pod_token_or_a_device_key_is_still_taken_first(monkeypatch: pytest.Mo
         ("iam-role", {}, True),
         ("container-role", {}, True),
         ("assume-role-with-web-identity", {}, True),
-        ("agentcore-workload-identity", {}, True),
+        # AgentCore Runtime, as seen there: botocore's own provider name and these variables, no keys among them.
+        (
+            "agentcore-workload-identity",
+            {
+                "AGENTCORE_RUNTIME_URL": "https://example.invalid",
+                "AGENT_OBSERVABILITY_ENABLED": "true",
+                "AWS_DEFAULT_REGION": "ap-south-1",
+                "AWS_DNS_SUFFIX": "amazonaws.com",
+                "AWS_EXECUTION_ENV": "AWS_Lambda_python3.13",
+                "AWS_REGION": "ap-south-1",
+            },
+            True,
+        ),
         ("env", {"AWS_LAMBDA_FUNCTION_NAME": "f"}, True),
         ("env", {}, False),
         ("shared-credentials-file", {}, False),
