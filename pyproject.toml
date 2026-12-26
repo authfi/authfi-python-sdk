@@ -38,6 +38,8 @@ authfi = "authfi.cli:main"
 [project.optional-dependencies]
 # `authfi login`: the person's refresh token lives in the operating system's credential store, never in a file.
 login = ["keyring>=25,<26"]
+# Signing in from an AWS role: botocore finds the role's credentials by the standard chain.
+aws = ["botocore>=1.34,<2"]
 fastapi = ["fastapi>=0.115,<1"]
 flask = ["flask>=3.0,<4"]
 # mcp stays below 2: its 2.x needs an httpx2 client factory where these adapters pass an httpx one (the OpenAI Agents
@@ -109,6 +111,7 @@ test = [
 mutation = ["mutmut==3.8.0"]
 dev = [
     { include-group = "test" },
+    "botocore>=1.34,<2",
     "pytest-cov>=6,<8",
     "mypy>=1.15,<2",
     # the [nodejs] extra ships Node in the wheel, so pyright does not download it at run time

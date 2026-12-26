@@ -51,6 +51,18 @@ and copy the version and digest. From then on the agent names that version.
 On Kubernetes, project the service-account token for the project's origin (`audience: https://acme.authfi.io`,
 `expirationSeconds: 600`). On a laptop, set `AUTHFI_DEVICE_KEY_FILE` to the device key the console gave the device.
 
+On a cloud runtime there is nothing to mount. Register the agent with the cloud identity it runs as, and set only
+`AUTHFI_ISSUER`, `AUTHFI_AGENT_ID` and the configuration above:
+
+| Where it runs | Bound to | Also |
+|---|---|---|
+| AWS (AgentCore Runtime, Lambda, ECS, EC2) | the IAM role's ARN | install the SDK with its `aws` extra |
+| Google Cloud, running as a service account | the service account's e-mail | nothing |
+
+The SDK finds the identity itself; `AUTHFI_EVIDENCE=aws` or `gcp` says which, for a role it does not look for
+(a named profile, for one). Make the client inside the request handler on a runtime that starts from a snapshot,
+so that each session has its own key.
+
 ## 3. Sign in (1 line)
 
 ```python

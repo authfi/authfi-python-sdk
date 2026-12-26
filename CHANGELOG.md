@@ -7,6 +7,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- An agent on a cloud runtime signs in with its cloud identity: an AWS IAM role (the `aws` extra)
+  or a Google service account's ID token, found by `authfi.connect()` when there is no device key and no
+  service-account token. `AUTHFI_EVIDENCE` chooses one.
 - `agent.exchange(..., bind=True)` binds a token for your own API behind an AuthFI API gateway to the process's key:
   each call then carries its own DPoP proof. The token goes only to the origins named in `send_to`.
 

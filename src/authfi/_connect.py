@@ -31,7 +31,8 @@ def _names_key(env: Mapping[str, str]) -> bool:
 def _no_way_in() -> ConfigurationError:
     return ConfigurationError(
         "AUTHFI_AGENT_ID is set but the agent has no way to sign in: bind its workload and run it there "
-        "(a projected service-account token, or AUTHFI_DEVICE_KEY_FILE), or, legacy, set AUTHFI_AGENT_KEY_FILE"
+        "(a projected service-account token, a cloud role, AUTHFI_EVIDENCE, or AUTHFI_DEVICE_KEY_FILE), or, legacy, "
+        "set AUTHFI_AGENT_KEY_FILE"
     )
 
 
@@ -56,8 +57,8 @@ def _signs_in_as_instance(env: Mapping[str, str], observe: bool = False) -> bool
 
 def _observe_needs_an_instance() -> ConfigurationError:
     return ConfigurationError(
-        "observe is for an agent that signs in as an instance (a projected service-account token, or "
-        "AUTHFI_DEVICE_KEY_FILE); this environment does not show one"
+        "observe is for an agent that signs in as an instance (a projected service-account token, a "
+        "cloud role, or AUTHFI_DEVICE_KEY_FILE); this environment does not show one"
     )
 
 
@@ -90,8 +91,9 @@ def connect(
     """The credential the environment names, for blocking code.
 
     ``AUTHFI_ISSUER`` names the project. Then ``AUTHFI_AGENT_ID`` is an agent, which wins when both are set. It
-    signs in as an instance when it shows evidence of where it runs (a projected service-account token, or
-    ``AUTHFI_DEVICE_KEY_FILE``; see :mod:`authfi.instance`) and the configuration it runs, else with
+    signs in as an instance when it shows evidence of where it runs (a projected service-account token,
+    ``AUTHFI_DEVICE_KEY_FILE``, an AWS role or a Google service account; see :mod:`authfi.instance`) and the
+    configuration it runs, else with
     ``AUTHFI_AGENT_KEY_FILE`` (or ``AUTHFI_AGENT_PRIVATE_KEY``), the legacy long-lived key; otherwise
     ``AUTHFI_CLIENT_ID`` with ``AUTHFI_CLIENT_SECRET`` is a machine client. A missing variable is a
     :class:`~authfi.ConfigurationError` that names it. ``run_id`` starts the run under that id.
