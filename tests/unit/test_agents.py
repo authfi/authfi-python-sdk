@@ -334,6 +334,20 @@ def test_the_exchange_carries_no_client_authentication(agent: AgentAuth, platfor
     assert delegated.send_to == (API,)
 
 
+def test_an_exchange_renews_an_agent_token_that_was_ended(agent: AgentAuth, platform: AgentPlatform) -> None:
+    person = person_token(platform)
+    agent.exchange(person)
+    platform.exchange_refusal = "invalid_grant"
+    with pytest.raises(OAuthError):
+        agent.exchange(person)
+    assert len(platform.exchanges) == 3  # the refusal is asked once more, with a new agent token, and then raised
+    assert platform.minted == 2
+    platform.exchange_refusal = "access_denied"
+    with pytest.raises(OAuthError):
+        agent.exchange(person)
+    assert (len(platform.exchanges), platform.minted) == (4, 2)
+
+
 def test_an_exchanged_token_is_exchanged_again_while_the_person_is_signed_in(
     agent: AgentAuth, platform: AgentPlatform, clock: FakeClock
 ) -> None:

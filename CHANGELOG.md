@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `agent.exchange(...)` renews the agent's own token and asks once more when it is refused with `invalid_grant`,
+  so an agent released after a Stop gets a new token on its next exchange.
+
 ### Added
 
 - An agent on a cloud runtime signs in with its cloud identity: an AWS IAM role (the `aws` extra)
