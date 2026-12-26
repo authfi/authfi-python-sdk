@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `agent.exchange(...)` renews the agent's own token and asks once more when it is refused with `invalid_grant`,
+  so an agent released after a Stop gets a new token on its next exchange.
+
 ### Added
 
 - `agent.exchange(..., bind=True)` binds a token for your own API behind an AuthFI API gateway to the process's key:

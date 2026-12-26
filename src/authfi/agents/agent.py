@@ -1161,15 +1161,26 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
         def mint() -> tuple[TokenResponse, _dpop.DPoPKey | None]:
             if isinstance(subject_token, Secret) and not _secret_alive(subject_token, self._clock.time()):
                 raise ConsentExpired("expired_token", "the person's own token has expired; they must sign in again")
-            request = exchange_request(
-                metadata.token_endpoint,
-                subject_token=_subject_value(subject_token),
-                actor_token=self._authfi_bearer(),
-                resource=chosen,
-                scope=scope,
-                dpop=self._signer(key),
-            )
-            response = parse_token_response(self._send(request), "the token endpoint")
+            subject = _subject_value(subject_token)
+
+            def ask(actor: str) -> TokenResponse:
+                request = exchange_request(
+                    metadata.token_endpoint,
+                    subject_token=subject,
+                    actor_token=actor,
+                    resource=chosen,
+                    scope=scope,
+                    dpop=self._signer(key),
+                )
+                return parse_token_response(self._send(request), "the token endpoint")
+
+            try:
+                response = ask(self._authfi_bearer())
+            except OAuthError as error:
+                # The agent's own token may have been ended (a Stop, since released): renew it and ask once more.
+                if error.code != "invalid_grant":
+                    raise
+                response = ask(self._tokens.get("", lambda: self._mint(None), refresh=True).access_token.reveal())
             held = _dpop.bound_key(response, key)
             if bind:
                 _require_bound(held)
@@ -1655,15 +1666,26 @@ class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
                 subject = await subject_token.token()
             else:
                 raise ConfigurationError("subject_token must be an AsyncTokenSource or a Secret, never a plain string")
-            request = exchange_request(
-                metadata.token_endpoint,
-                subject_token=subject,
-                actor_token=await self._authfi_bearer(),
-                resource=chosen,
-                scope=scope,
-                dpop=self._signer(key),
-            )
-            response = parse_token_response(await self._send(request), "the token endpoint")
+
+            async def ask(actor: str) -> TokenResponse:
+                request = exchange_request(
+                    metadata.token_endpoint,
+                    subject_token=subject,
+                    actor_token=actor,
+                    resource=chosen,
+                    scope=scope,
+                    dpop=self._signer(key),
+                )
+                return parse_token_response(await self._send(request), "the token endpoint")
+
+            try:
+                response = await ask(await self._authfi_bearer())
+            except OAuthError as error:
+                # The agent's own token may have been ended (a Stop, since released): renew it and ask once more.
+                if error.code != "invalid_grant":
+                    raise
+                renewed = await self._tokens.get("", lambda: self._mint(None), refresh=True)
+                response = await ask(renewed.access_token.reveal())
             held = _dpop.bound_key(response, key)
             if bind:
                 _require_bound(held)
