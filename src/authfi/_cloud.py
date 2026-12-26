@@ -28,8 +28,11 @@ STS_CONTENT_TYPE = "application/x-www-form-urlencoded; charset=utf-8"
 BINDING_HEADER = "x-authfi-binding"
 _BINDING_PREFIX = "authfi-agent-attest/1"
 _REGION = re.compile(r"[a-z]{2}(-gov)?-[a-z]+-[0-9]+")
-#: Where botocore finds a workload's own role: the instance or microVM metadata, a container, a web identity.
-_WORKLOAD_METHODS = frozenset({"iam-role", "container-role", "assume-role-with-web-identity"})
+#: Where botocore finds a workload's own role: the instance or microVM metadata, a container, a web identity,
+#: or the provider Amazon Bedrock AgentCore Runtime puts in the chain.
+_WORKLOAD_METHODS = frozenset(
+    {"iam-role", "container-role", "assume-role-with-web-identity", "agentcore-workload-identity"}
+)
 
 _GOOGLE_ROOT = "http://metadata.google.internal/computeMetadata/v1/"
 _GOOGLE_IDENTITY = _GOOGLE_ROOT + "instance/service-accounts/default/identity"

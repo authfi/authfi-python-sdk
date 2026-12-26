@@ -125,6 +125,7 @@ def test_a_pod_token_or_a_device_key_is_still_taken_first(monkeypatch: pytest.Mo
         ("iam-role", {}, True),
         ("container-role", {}, True),
         ("assume-role-with-web-identity", {}, True),
+        ("agentcore-workload-identity", {}, True),
         ("env", {"AWS_LAMBDA_FUNCTION_NAME": "f"}, True),
         ("env", {}, False),
         ("shared-credentials-file", {}, False),
