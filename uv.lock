@@ -447,6 +447,9 @@ adk = [
     { name = "litellm" },
     { name = "mcp" },
 ]
+aws = [
+    { name = "botocore" },
+]
 claude-agent = [
     { name = "claude-agent-sdk" },
     { name = "mcp" },
@@ -508,6 +511,7 @@ pydantic-ai = [
 [package.dev-dependencies]
 dev = [
     { name = "anthropic", version = "1.15.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "botocore" },
     { name = "claude-agent-sdk" },
     { name = "fastapi" },
     { name = "flask" },
@@ -552,6 +556,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", marker = "extra == 'llama-index'", specifier = ">=0.75,<2" },
+    { name = "botocore", marker = "extra == 'aws'", specifier = ">=1.34,<2" },
     { name = "claude-agent-sdk", marker = "extra == 'claude-agent'", specifier = ">=0.2.168,<0.3" },
     { name = "crewai", extras = ["anthropic"], marker = "extra == 'crewai'", specifier = ">=1.15,<1.16" },
     { name = "cryptography", specifier = ">=48.0.1" },
@@ -588,11 +593,12 @@ requires-dist = [
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10,<3" },
     { name = "typing-extensions", specifier = ">=4.12" },
 ]
-provides-extras = ["adk", "claude-agent", "crewai", "fastapi", "flask", "langchain", "langchain-anthropic", "langchain-hitl", "langgraph", "langgraph-auth", "llama-index", "login", "openai-agents", "otel", "pydantic-ai"]
+provides-extras = ["adk", "aws", "claude-agent", "crewai", "fastapi", "flask", "langchain", "langchain-anthropic", "langchain-hitl", "langgraph", "langgraph-auth", "llama-index", "login", "openai-agents", "otel", "pydantic-ai"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "anthropic", specifier = ">=1.0,<2" },
+    { name = "botocore", specifier = ">=1.34,<2" },
     { name = "claude-agent-sdk", specifier = ">=0.2.168,<0.3" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "flask", specifier = ">=3.0,<4" },
@@ -1331,8 +1337,7 @@ wheels = [
 
 [package.optional-dependencies]
 toml = [
-    { name = "tomli", version = "2.0.2", source = { registry = "https://pypi.org/simple" }, marker = "(extra == 'extra-6-authfi-adk' and extra == 'extra-6-authfi-crewai') or (extra == 'extra-6-authfi-claude-agent' and extra == 'extra-6-authfi-crewai') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-anthropic') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-hitl') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langgraph') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-llama-index') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-openai-agents') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-pydantic-ai') or (extra == 'extra-6-authfi-crewai' and extra == 'group-6-authfi-dev')" },
-    { name = "tomli", version = "2.5.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version <= '3.11' and extra == 'group-6-authfi-dev') or (extra == 'extra-6-authfi-adk' and extra == 'extra-6-authfi-crewai') or (extra == 'extra-6-authfi-claude-agent' and extra == 'extra-6-authfi-crewai') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-anthropic') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-hitl') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langgraph') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-llama-index') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-openai-agents') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-pydantic-ai') or (extra == 'extra-6-authfi-crewai' and extra == 'group-6-authfi-dev')" },
+    { name = "tomli", version = "2.5.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version <= '3.11'" },
 ]
 
 [[package]]
@@ -2575,7 +2580,7 @@ name = "importlib-metadata"
 version = "9.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "zipp", marker = "python_full_version < '3.14' or extra == 'extra-6-authfi-adk' or extra == 'extra-6-authfi-claude-agent' or extra != 'extra-6-authfi-crewai' or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-anthropic') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-hitl') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langgraph') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-llama-index') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-openai-agents') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-pydantic-ai') or (extra == 'extra-6-authfi-crewai' and extra == 'group-6-authfi-dev')" },
+    { name = "zipp", marker = "python_full_version < '3.12' or extra == 'extra-6-authfi-adk' or extra == 'extra-6-authfi-claude-agent' or extra != 'extra-6-authfi-crewai' or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-anthropic') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-hitl') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langgraph') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-llama-index') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-openai-agents') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-pydantic-ai') or (extra == 'extra-6-authfi-crewai' and extra == 'group-6-authfi-dev')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6f/7e/1e7e8dc30634b93ebb3d58a3dea569ad146e656218d3960ab04f62047b29/importlib_metadata-9.0.1.tar.gz", hash = "sha256:ab830580bc0ef3db61ce8fae716389e5462b67e033018bab6d8f80ef17172f99", size = 59124, upload-time = "2026-08-28T15:30:34.646Z" }
 wheels = [
@@ -4281,12 +4286,8 @@ name = "numpy"
 version = "2.4.6"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version < '3.12' and sys_platform == 'win32' and extra != 'extra-6-authfi-crewai' and extra == 'group-6-authfi-dev'",
-    "python_full_version < '3.12' and sys_platform != 'win32' and extra != 'extra-6-authfi-crewai' and extra == 'group-6-authfi-dev'",
-    "python_full_version < '3.12' and sys_platform == 'win32' and extra != 'extra-6-authfi-adk' and extra != 'extra-6-authfi-claude-agent' and extra == 'extra-6-authfi-crewai' and extra != 'extra-6-authfi-langchain' and extra != 'extra-6-authfi-langchain-anthropic' and extra != 'extra-6-authfi-langchain-hitl' and extra != 'extra-6-authfi-langgraph' and extra != 'extra-6-authfi-llama-index' and extra != 'extra-6-authfi-openai-agents' and extra != 'extra-6-authfi-pydantic-ai' and extra != 'group-6-authfi-dev'",
-    "python_full_version < '3.12' and sys_platform != 'win32' and extra != 'extra-6-authfi-adk' and extra != 'extra-6-authfi-claude-agent' and extra == 'extra-6-authfi-crewai' and extra != 'extra-6-authfi-langchain' and extra != 'extra-6-authfi-langchain-anthropic' and extra != 'extra-6-authfi-langchain-hitl' and extra != 'extra-6-authfi-langgraph' and extra != 'extra-6-authfi-llama-index' and extra != 'extra-6-authfi-openai-agents' and extra != 'extra-6-authfi-pydantic-ai' and extra != 'group-6-authfi-dev'",
-    "python_full_version < '3.12' and sys_platform == 'win32' and extra != 'extra-6-authfi-crewai' and extra != 'group-6-authfi-dev'",
-    "python_full_version < '3.12' and sys_platform != 'win32' and extra != 'extra-6-authfi-crewai' and extra != 'group-6-authfi-dev'",
+    "python_full_version < '3.12' and sys_platform == 'win32'",
+    "python_full_version < '3.12' and sys_platform != 'win32'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d0/ad/fed0499ce6a338d2a03ebae59cd15093910c8875328855781952abf6c2fe/numpy-2.4.6.tar.gz", hash = "sha256:f3a3570c4a2a16746ac2c31a7c7c7b0c186b95ce902e33db6f28094ed7387dda", size = 20735807, upload-time = "2026-05-18T23:37:14.07Z" }
 wheels = [
@@ -6672,8 +6673,8 @@ name = "secretstorage"
 version = "3.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cryptography", marker = "sys_platform != 'win32' or (extra == 'extra-6-authfi-adk' and extra == 'extra-6-authfi-crewai') or (extra == 'extra-6-authfi-claude-agent' and extra == 'extra-6-authfi-crewai') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-anthropic') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-hitl') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langgraph') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-llama-index') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-openai-agents') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-pydantic-ai') or (extra == 'extra-6-authfi-crewai' and extra == 'group-6-authfi-dev')" },
-    { name = "jeepney", marker = "sys_platform != 'win32' or (extra == 'extra-6-authfi-adk' and extra == 'extra-6-authfi-crewai') or (extra == 'extra-6-authfi-claude-agent' and extra == 'extra-6-authfi-crewai') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-anthropic') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-hitl') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langgraph') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-llama-index') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-openai-agents') or (extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-pydantic-ai') or (extra == 'extra-6-authfi-crewai' and extra == 'group-6-authfi-dev')" },
+    { name = "cryptography", marker = "(python_full_version != '3.12.*' and sys_platform == 'emscripten') or (sys_platform != 'emscripten' and sys_platform != 'win32') or (sys_platform == 'emscripten' and extra == 'extra-6-authfi-crewai') or (sys_platform == 'win32' and extra == 'extra-6-authfi-adk' and extra == 'extra-6-authfi-crewai') or (sys_platform == 'win32' and extra == 'extra-6-authfi-claude-agent' and extra == 'extra-6-authfi-crewai') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-anthropic') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-hitl') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langgraph') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-llama-index') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-openai-agents') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-pydantic-ai') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'group-6-authfi-dev')" },
+    { name = "jeepney", marker = "(python_full_version != '3.12.*' and sys_platform == 'emscripten') or (sys_platform != 'emscripten' and sys_platform != 'win32') or (sys_platform == 'emscripten' and extra == 'extra-6-authfi-crewai') or (sys_platform == 'win32' and extra == 'extra-6-authfi-adk' and extra == 'extra-6-authfi-crewai') or (sys_platform == 'win32' and extra == 'extra-6-authfi-claude-agent' and extra == 'extra-6-authfi-crewai') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-anthropic') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langchain-hitl') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-langgraph') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-llama-index') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-openai-agents') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'extra-6-authfi-pydantic-ai') or (sys_platform == 'win32' and extra == 'extra-6-authfi-crewai' and extra == 'group-6-authfi-dev')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/1c/03/e834bcd866f2f8a49a85eaff47340affa3bfa391ee9912a952a1faa68c7b/secretstorage-3.5.0.tar.gz", hash = "sha256:f04b8e4689cbce351744d5537bf6b1329c6fc68f91fa666f60a380edddcd11be", size = 19884, upload-time = "2025-11-23T19:02:53.191Z" }
 wheels = [

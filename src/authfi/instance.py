@@ -8,7 +8,11 @@ it runs, and trades that for a 15-minute attestation and a token bound to its ke
 It finds its evidence itself: the projected service-account token on Kubernetes
 (``/var/run/secrets/kubernetes.io/serviceaccount/token``, or ``AUTHFI_SERVICE_ACCOUNT_TOKEN_FILE``; project it
 with ``audience`` = the project's origin and ``expirationSeconds: 600``), or the device key named by
-``AUTHFI_DEVICE_KEY_FILE``. ``AUTHFI_CONFIG_VERSION`` and ``AUTHFI_CONFIG_DIGEST`` name the signed
+``AUTHFI_DEVICE_KEY_FILE``. With neither, it looks for a cloud identity: an AWS IAM role (a signed
+``sts:GetCallerIdentity`` request; needs ``authfi[aws]``) or a Google service account (an ID token from the
+metadata server). Both at once is an error, and a named agent key file turns this looking off.
+``AUTHFI_EVIDENCE`` (``aws``, ``gcp``, ``k8s`` or ``device``) chooses one and wins over all of it.
+``AUTHFI_CONFIG_VERSION`` and ``AUTHFI_CONFIG_DIGEST`` name the signed
 configuration the instance runs, and ``AUTHFI_IMAGE_DIGEST`` its image.
 
 A brand-new agent has no approved version yet. While a person has an observation window open for it in the
@@ -40,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from authfi import _dpop
+from authfi import _cloud, _dpop
 from authfi._clock import Clock
 from authfi._protocol.agent import Presenter
 from authfi._protocol.discovery import ServerMetadata
@@ -96,24 +100,49 @@ _NONCE_ERROR = "use_dpop_nonce"
 
 @dataclass(frozen=True, slots=True)
 class Evidence:
-    """Where this instance runs: ``kind`` is ``k8s`` or ``device``; ``path`` is the file that proves it."""
+    """Where this instance runs: ``kind`` is ``k8s``, ``device``, ``aws`` or ``gcp``.
+
+    ``path`` is the file that proves it, empty for a cloud identity, which the runtime itself proves.
+    """
 
     kind: str
-    path: str
+    path: str = ""
     kid: str | None = None
 
 
 def find_evidence(env: Mapping[str, str] | None = None) -> Evidence | None:
-    """The evidence this process can show, or ``None``: the device key if named, else the projected token."""
+    """The evidence this process can show, or ``None``.
+
+    ``AUTHFI_EVIDENCE`` chooses. Else the device key if named, else the projected token, else the one cloud
+    identity found. A cloud identity is looked for only when no agent key is named, and two are an error.
+    """
     source = os.environ if env is None else env
+    chosen = source.get("AUTHFI_EVIDENCE", "").strip().lower()
+    if chosen not in ("", "device", "k8s", "aws", "gcp"):
+        raise ConfigurationError(f"AUTHFI_EVIDENCE is aws, gcp, k8s or device; got {chosen!r}")
     device = source.get("AUTHFI_DEVICE_KEY_FILE", "").strip()
-    if device:
+    if chosen == "device" or (device and not chosen):
+        if not device:
+            raise ConfigurationError("AUTHFI_EVIDENCE=device needs AUTHFI_DEVICE_KEY_FILE")
         return Evidence("device", device, source.get("AUTHFI_DEVICE_KEY_KID", "").strip() or None)
     named = source.get("AUTHFI_SERVICE_ACCOUNT_TOKEN_FILE", "").strip()
     path = named or K8S_TOKEN_PATH
-    if named or Path(path).is_file():
+    if chosen == "k8s" or (not chosen and (named or Path(path).is_file())):
         return Evidence("k8s", path)
-    return None
+    if chosen:
+        return Evidence(chosen)
+    if source.get("AUTHFI_AGENT_KEY_FILE", "").strip() or source.get("AUTHFI_AGENT_PRIVATE_KEY", "").strip():
+        return None
+    found: list[str] = []
+    if _cloud.aws_present(source):
+        found.append("aws")
+    if _cloud.google_present():
+        found.append("gcp")
+    if len(found) > 1:
+        raise ConfigurationError(
+            "both an AWS role and a Google service account were found: set AUTHFI_EVIDENCE to aws or gcp"
+        )
+    return Evidence(found[0]) if found else None
 
 
 def observe_asked(env: Mapping[str, str], observe: bool = False) -> bool:
@@ -200,6 +229,8 @@ class _Core:
         self.image_digest = image_digest
         self.attestation: Attestation | None = None
         self._last_evidence: str | None = None
+        self._aws = _cloud.AwsRole()
+        self._fetched: str | None = None
         self.hold = AttestHold(backoff or AttestBackoff())
         self.attest_lock = threading.Lock()
         self.attest_alock = asyncio.Lock()
@@ -223,7 +254,28 @@ class _Core:
                 "AUTHFI_SERVICE_ACCOUNT_TOKEN_FILE to where it is."
             ) from error
 
+    def prepare(self) -> None:
+        """A cloud identity's network calls, made ahead of signing in so asyncio code can leave the loop free."""
+        if self.evidence.kind == "aws":
+            self._aws.prepare()
+        elif self.evidence.kind == "gcp" and not self.evidence.path:
+            self._fetched = _cloud.google_id_token(origin_of(self.issuer))
+
+    def _google_token(self) -> str:
+        token, self._fetched = self._fetched or _cloud.google_id_token(origin_of(self.issuer)), None
+        if token == self._last_evidence:
+            raise ConfigurationError(
+                "Google's metadata server answered the same ID token as the last sign-in, and it works once. It "
+                "gives a new one when this one nears its expiry."
+            )
+        self._last_evidence = token
+        return token
+
     def evidence_token(self, nonce: str) -> str:
+        if self.evidence.kind == "aws":
+            return self._aws.evidence(origin_of(self.issuer), nonce, self.agent_id)
+        if self.evidence.kind == "gcp" and not self.evidence.path:
+            return self._google_token()
         if self.evidence.kind == "device":
             try:
                 device = AgentKey.from_file(self.evidence.path, kid=self.evidence.kid)
@@ -630,6 +682,8 @@ class AsyncInstanceAuth(AsyncAgentAuth):
             if held is not None:
                 return held
             try:
+                if core.evidence.kind in ("aws", "gcp"):
+                    await asyncio.to_thread(core.prepare)
                 origin = await self.project.resolve_api_origin()
                 attestation = await self.project._transport.run(  # pyright: ignore[reportPrivateUsage]
                     self._renewed(origin)
@@ -679,5 +733,7 @@ class AsyncInstanceAuth(AsyncAgentAuth):
 
 _NO_EVIDENCE = (
     "this agent shows no evidence of where it runs: on Kubernetes project a service-account token at "
-    f"{K8S_TOKEN_PATH} (or name it in AUTHFI_SERVICE_ACCOUNT_TOKEN_FILE); on a device set AUTHFI_DEVICE_KEY_FILE"
+    f"{K8S_TOKEN_PATH} (or name it in AUTHFI_SERVICE_ACCOUNT_TOKEN_FILE); on a device set "
+    "AUTHFI_DEVICE_KEY_FILE; on AWS or Google Cloud give the runtime a role or service account, or set "
+    "AUTHFI_EVIDENCE to aws or gcp"
 )

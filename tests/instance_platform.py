@@ -4,7 +4,9 @@ The attest route reads its body strictly (a field it does not know is a 400), an
 with the same 401 (the reason is kept in ``refused`` for the test, never sent), and replies without a ``data``
 wrapper. It checks what the platform checks: a challenge that works once, evidence the binding row allows (a
 service-account token for the project's origin, ten minutes at most, single use by ``jti``, carrying the
-``kubernetes.io`` pod claims, from a pod that is live; or the bound device key), the approved configuration, a
+``kubernetes.io`` pod claims, from a pod that is live; the bound device key; a signed ``sts:GetCallerIdentity``
+request, as agent-identity's ``attest/aws.go`` checks it; or a Google ID token, as its ``gcpRule`` does), the
+approved configuration, a
 proof signed by the instance key, and then at the token endpoint the attestation chain's signature, the proof of
 possession, and a DPoP proof by the key the attestation names. It refuses a bound token presented as Bearer.
 
@@ -68,6 +70,9 @@ class InstancePlatform(AgentPlatform):
     approved_config: dict[str, Any] = field(default_factory=lambda: dict(CONFIG))
     pod_live: bool = True
     device_jwk: dict[str, Any] | None = None
+    #: The e-mail a gcp binding names.
+    service_account: str = "bot@p.iam.gserviceaccount.com"
+    spent_evidence: set[str] = field(default_factory=set[str])
     cluster_key: ed25519.Ed25519PrivateKey = field(default_factory=ed25519.Ed25519PrivateKey.generate)
     nonces: dict[str, float] = field(default_factory=dict[str, float])
     evidence_jtis: set[str] = field(default_factory=set[str])
@@ -173,7 +178,14 @@ class InstancePlatform(AgentPlatform):
         kind: str | None = evidence.get("kind")
         if kind != self.binding_kind:
             return self.refuse_with("evidence_kind_mismatch")
-        problem = self._k8s(evidence) if kind == "k8s" else self._device(evidence, proof["nonce"], thumbprint(key_jwk))
+        if kind == "k8s":
+            problem = self._k8s(evidence)
+        elif kind == "aws":
+            problem = self._aws(evidence, proof["nonce"])
+        elif kind == "gcp":
+            problem = self._gcp(evidence)
+        else:
+            problem = self._device(evidence, proof["nonce"], thumbprint(key_jwk))
         if problem is not None:
             return problem
         want: dict[str, Any] = body.get("config") or {}
@@ -216,6 +228,56 @@ class InstancePlatform(AgentPlatform):
         self.evidence_jtis.add(claims["jti"])
         if not self.pod_live:
             return self.refuse_with("pod_not_live")
+        return None
+
+    def _aws(self, evidence: dict[str, Any], nonce: str) -> httpx.Response | None:
+        """The checks of agent-identity's ``checkSTSRequest`` and ``checkAWSHeaders``; STS's own answer is taken."""
+        try:
+            request = json.loads(base64url_decode(evidence["token"]))
+            assert set(request) == {"method", "url", "body", "headers"}
+            assert request["method"] == "POST" and request["body"] == "Action=GetCallerIdentity&Version=2011-06-15"
+            host = re.fullmatch(
+                r"https://(sts(?:\.([a-z]{2}(?:-gov)?-[a-z]+-[0-9]+))?\.amazonaws\.com(?:\.cn)?)/", request["url"]
+            )
+            assert host is not None
+            headers: dict[str, str] = request["headers"]
+            assert set(headers) <= {
+                "host", "content-type", "content-length", "x-amz-date", "x-amz-security-token", "authorization",
+                "x-authfi-binding",
+            }  # fmt: skip
+            assert headers["host"] == host[1]
+            assert headers["content-type"] == "application/x-www-form-urlencoded; charset=utf-8"
+            assert headers["x-authfi-binding"] == f"authfi-agent-attest/1|{self.issuer}|{nonce}|{self.agent_id}"
+            found = re.fullmatch(
+                r"AWS4-HMAC-SHA256 Credential=([A-Za-z0-9]{16,128})/([0-9]{8})/([a-z0-9-]+)/sts/aws4_request, "
+                r"SignedHeaders=([a-z0-9;-]+), Signature=([0-9a-f]{64})",
+                headers["authorization"],
+            )
+            assert found is not None
+            assert found[2] == headers["x-amz-date"][:8] and found[3] == (host[2] or "us-east-1")
+            signed = set(found[4].split(";"))
+            assert {"host", "x-amz-date", "x-authfi-binding"} <= signed
+            assert "x-amz-security-token" not in headers or "x-amz-security-token" in signed
+        except (AssertionError, KeyError, ValueError, TypeError):
+            return self.refuse_with("aws_evidence_invalid")
+        if headers["authorization"] in self.spent_evidence:
+            return self.refuse_with("aws_signature_reused")
+        self.spent_evidence.add(headers["authorization"])
+        return None
+
+    def _gcp(self, evidence: dict[str, Any]) -> httpx.Response | None:
+        token = str(evidence.get("token"))
+        try:
+            claims = jwt.decode(token, self.cluster_key.public_key(), algorithms=["EdDSA"], audience=self.issuer)
+        except jwt.PyJWTError:
+            return self.refuse_with("token_invalid")
+        if claims.get("email") != self.service_account or claims.get("email_verified") is not True:
+            return self.refuse_with("claim_mismatch")
+        if claims["exp"] - claims["iat"] > 3600:
+            return self.refuse_with("token_lifetime_too_long")
+        if token in self.spent_evidence:
+            return self.refuse_with("token_reused")
+        self.spent_evidence.add(token)
         return None
 
     def _device(self, evidence: dict[str, Any], nonce: str, instance_jkt: str) -> httpx.Response | None:
@@ -450,3 +512,7 @@ class InstancePlatform(AgentPlatform):
             return self.refuse("token_dpop_proof_required", 401)
         refusal = self.check_dpop(request, claims.get("cnf", {}).get("jkt", ""), access_token=raw)
         return refusal or json_response({"ok": True, "sub": claims["sub"]})
+
+
+def base64url_decode(value: str) -> bytes:
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
