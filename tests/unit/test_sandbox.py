@@ -19,6 +19,7 @@ from authfi import (
     AuthFIError,
     ConfigurationError,
     GatewayTokenRefused,
+    TransportError,
     WaitTimeout,
 )
 from authfi.agents import AgentAuth
@@ -174,6 +175,27 @@ def test_leaving_while_the_start_waits_stops_the_task_the_key_names(
         agent.sandbox.run(IMAGE, TASK)
     assert door.tools == ["sandbox.start", "sandbox.start", "sandbox.stop"]
     assert door.sent[0][2] == door.sent[1][2]
+
+
+@pytest.mark.parametrize(("own_key", "stops"), [("report-1", 0), (None, 1)])
+def test_a_lost_connection_leaves_the_task_to_a_caller_who_can_name_it(
+    agent: AgentAuth, platform: AgentPlatform, monkeypatch: pytest.MonkeyPatch, own_key: str | None, stops: int
+) -> None:
+    door = Door(platform, run_result("asked"))
+    start, calls = type(agent.sandbox).start, 0
+
+    def cut(self: Any, *args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        answer = start(self, *args, **kwargs)
+        if calls == 1:
+            raise TransportError("the connection was lost")
+        return answer
+
+    monkeypatch.setattr(type(agent.sandbox), "start", cut)
+    with pytest.raises(TransportError):
+        agent.sandbox.run(IMAGE, TASK, idempotency_key=own_key)
+    assert door.tools.count("sandbox.stop") == stops
 
 
 def test_a_refused_start_is_not_asked_again(agent: AgentAuth, platform: AgentPlatform) -> None:

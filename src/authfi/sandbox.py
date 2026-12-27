@@ -40,9 +40,13 @@ class SandboxOutcome:
     approval_id: str | None = None
 
 
-def _answer_lost(left: BaseException) -> bool:
-    """Whether a start ended with no answer: the connection failed, or the caller stopped waiting."""
-    return isinstance(left, TransportError) or not isinstance(left, Exception)
+def _answer_lost(left: BaseException, *, own_key: bool) -> bool:
+    """Whether to stop the task of a start that ended with no answer.
+
+    Always when the caller stopped waiting. When the connection failed, only if the SDK made the key: a caller with a
+    key of its own can run again with it, and must then get the task, not a stopped one.
+    """
+    return not isinstance(left, Exception) or (isinstance(left, TransportError) and not own_key)
 
 
 def _too_long(task: SandboxTask, timeout: float) -> WaitTimeout:
@@ -73,7 +77,8 @@ class Sandbox:
         """Start the task and wait for it to end.
 
         One ``idempotency_key`` is one task: running again with the same key and the same arguments waits for the task
-        that is there, or returns how it ended, and never runs it twice. Left out, each call is a task of its own.
+        that is there, or returns how it ended, and never runs it twice. After a :class:`~authfi.TransportError` the
+        task goes on, so run again with the key. Left out, each call is a task of its own.
 
         Leaving early (``timeout``, an error, an interrupt) asks for the task to be stopped. Raises
         :class:`~authfi.APIError` with the code of a refusal and :class:`~authfi.WaitTimeout` after ``timeout`` seconds.
@@ -97,7 +102,7 @@ class Sandbox:
             started = ask()
         except BaseException as left:
             # The task may have started and its answer been lost. The same key names it, so it can be stopped.
-            if key is not None and _answer_lost(left):
+            if key is not None and _answer_lost(left, own_key=idempotency_key is not None):
                 with contextlib.suppress(AuthFIError):
                     known = ask().task
                     if known is not None and not known.ended:
@@ -209,7 +214,7 @@ class AsyncSandbox:
             started = await ask()
         except BaseException as left:
             # The task may have started and its answer been lost. The same key names it, so it can be stopped.
-            if key is not None and _answer_lost(left):
+            if key is not None and _answer_lost(left, own_key=idempotency_key is not None):
                 with contextlib.suppress(AuthFIError):
                     known = (await ask()).task
                     if known is not None and not known.ended:
