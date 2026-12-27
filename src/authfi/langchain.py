@@ -121,7 +121,8 @@ class LangChainIntegration:
             ) from exc
         from authfi import otel
 
-        provider = otel.register(self.source, capture_content=capture_content, **options)
+        steps = getattr(self.source, "steps_source", self.source)
+        provider = otel.register(steps, capture_content=capture_content, **options)
         client = configure_langsmith(
             capture_content=capture_content, tracing_mode="otel", otel_tracer_provider=provider
         )

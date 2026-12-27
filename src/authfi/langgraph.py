@@ -63,6 +63,7 @@ except ImportError as exc:  # pragma: no cover - exercised only without the extr
 
 from authfi import _steps
 from authfi._adapters import async_gateway_for
+from authfi._run_task import for_run
 from authfi.gateway import HOLD_MESSAGE, AsyncGateway, ToolAllowed, ToolRefused, token_refusal
 from authfi.langchain import LangChainIntegration
 from authfi.tokens import AsyncTokenSource
@@ -191,6 +192,9 @@ class LangGraphIntegration:
             apart, for up to ``approval_timeout``) before the approval node interrupts. A call a person decided in
             time is sent again at once; otherwise the node interrupts as usual. An agent that is revoked or
             suspended raises :class:`~authfi.ApprovalUnavailable`. Needs the agent itself as ``source``.
+        task: the task template an autonomous agent's run works under (default ``AUTHFI_TASK``). The first call
+            asks the template's approval group and waits for one of them; every model and tool call of the run is
+            then held to the task. ``None`` and no ``AUTHFI_TASK``: the calls carry the agent's own token.
 
     """
 
@@ -202,9 +206,11 @@ class LangGraphIntegration:
         approval_poll: bool = False,
         approval_timeout: float = 900.0,
         poll_interval: float = 3.0,
+        task: str | None = None,
     ) -> None:
         if not isinstance(cast(object, source), AsyncTokenSource):
             async_gateway_for(source, project)  # raises, naming the asyncio credential to use
+        source = for_run(source, task)
         self.source = source
         self.approval_poll = approval_poll
         self.approval_timeout = approval_timeout

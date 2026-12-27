@@ -476,6 +476,7 @@ langchain-hitl = [
     { name = "langchain-core" },
 ]
 langgraph = [
+    { name = "langchain-anthropic" },
     { name = "langchain-core" },
     { name = "langchain-mcp-adapters" },
     { name = "langgraph" },
@@ -567,6 +568,7 @@ requires-dist = [
     { name = "keyring", marker = "extra == 'login'", specifier = ">=25,<26" },
     { name = "langchain", marker = "extra == 'langchain-hitl'", specifier = ">=1.0,<2" },
     { name = "langchain-anthropic", marker = "extra == 'langchain-anthropic'", specifier = ">=1.7,<1.8" },
+    { name = "langchain-anthropic", marker = "extra == 'langgraph'", specifier = ">=1.7,<1.8" },
     { name = "langchain-core", marker = "extra == 'langchain'", specifier = ">=1.0,<2" },
     { name = "langchain-core", marker = "extra == 'langchain-anthropic'", specifier = ">=1.0,<2" },
     { name = "langchain-core", marker = "extra == 'langchain-hitl'", specifier = ">=1.0,<2" },
