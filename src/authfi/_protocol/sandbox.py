@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from authfi._protocol.errors import api_error
-from authfi._protocol.gateway import APPROVAL_ARGUMENT, ToolAllowed, ToolApprovalRequired, ToolRefused, read_result
+from authfi._protocol.gateway import APPROVAL_ARGUMENT, ToolApprovalRequired, ToolRefused, read_result
 from authfi._protocol.http import HttpRequest, HttpResponse, Retry
 from authfi.errors import APIError, ConfigurationError
 
@@ -126,7 +126,7 @@ def parse_sandbox(response: HttpResponse, tool: str) -> tuple[Mapping[str, Any],
         return {}, outcome.approval_id
     if isinstance(outcome, ToolRefused):
         raise APIError(outcome.code or outcome.error or "refused", outcome.reason, response.status)
-    text = cast(ToolAllowed, outcome).model_text
+    text = outcome.model_text
     if isinstance(result, dict) and cast(dict[str, Any], result).get("isError"):
         coded = _CODED.match(text)
         raise APIError(coded.group(1) if coded else "refused", coded.group(2) if coded else text, response.status)
