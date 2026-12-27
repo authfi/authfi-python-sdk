@@ -140,8 +140,14 @@ one key when an answer is lost. If `run` ends with a `TransportError`, a task wi
 key to get it. Without one the task is stopped, as it is after a timeout or an interrupt. A start with an `approval_id` takes no
 key and is sent once.
 
-A task whose pod goes away ends as `failed` with the reason `lost`, and `task.lost` is true. That is final: part of it may have
-run, and it is never run again. To run it again, start a new task with a new key.
+Two of the reasons a task can end as `failed`:
+
+| `task.reason` | What it means | `task.exit_code` |
+|---|---|---|
+| `lost` | We lost track of this task. Part of it may have run. It will not run again by itself. `task.lost` is true. | `None` |
+| `ended_by_signal` | This task was stopped by a signal before it finished. The cause is not known. | The task's own exit code, for example 137 |
+
+Both are final. To run the task again, start a new one with a new key.
 
 ## In asyncio code
 
