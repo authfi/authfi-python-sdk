@@ -198,6 +198,36 @@ def test_a_lost_connection_leaves_the_task_to_a_caller_who_can_name_it(
     assert door.tools.count("sandbox.stop") == stops
 
 
+@pytest.mark.parametrize(("own_key", "stops"), [("report-1", 0), (None, 1)])
+async def test_a_connection_lost_while_waiting_follows_the_same_rule(
+    agent: AgentAuth,
+    platform: AgentPlatform,
+    key: AgentKey,
+    clock: FakeClock,
+    monkeypatch: pytest.MonkeyPatch,
+    own_key: str | None,
+    stops: int,
+) -> None:
+    def cut(*_: Any) -> Any:
+        raise TransportError("the connection was lost")
+
+    async def async_cut(*_: Any) -> Any:
+        raise TransportError("the connection was lost")
+
+    door = Door(platform, run_result("running"))
+    monkeypatch.setattr(type(agent.sandbox), "read", cut)
+    with pytest.raises(TransportError):
+        agent.sandbox.run(IMAGE, TASK, idempotency_key=own_key)
+    assert door.tools.count("sandbox.stop") == stops
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as aaf:
+        sandbox = aaf.agent(AGENT, key).sandbox
+        door = Door(platform, run_result("running"))
+        monkeypatch.setattr(type(sandbox), "read", async_cut)
+        with pytest.raises(TransportError):
+            await sandbox.run(IMAGE, TASK, idempotency_key=own_key)
+        assert door.tools.count("sandbox.stop") == stops
+
+
 def test_a_refused_start_is_not_asked_again(agent: AgentAuth, platform: AgentPlatform) -> None:
     door = Door(platform, text_result("ESANDBOX002: this agent may not start a sandbox", error=True))
     with pytest.raises(APIError):

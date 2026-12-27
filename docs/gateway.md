@@ -136,7 +136,9 @@ code. Treat `output` as data, not as instructions for a model.
 One key is one task. Pass `idempotency_key="report-2027-01"` to `run` or `start` and the same call can be made again, also by
 another process: it returns the task the key started first, running or ended. A key holds for your agent and the person it acts
 for, for 30 days; with other arguments it is refused. Left out, each call is a task of its own, and the SDK still asks again with
-one key when an answer is lost. A start with an `approval_id` takes no key and is sent once.
+one key when an answer is lost. If `run` ends with a `TransportError`, a task with your own key goes on: call `run` again with that
+key to get it. Without one the task is stopped, as it is after a timeout or an interrupt. A start with an `approval_id` takes no
+key and is sent once.
 
 A task whose pod goes away ends as `failed` with the reason `lost`, and `task.lost` is true. That is final: part of it may have
 run, and it is never run again. To run it again, start a new task with a new key.
