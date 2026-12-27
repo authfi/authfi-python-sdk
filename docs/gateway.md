@@ -123,7 +123,7 @@ if outcome.kind == "approval_required":
 task = outcome.task                   # state, reason, exit_code, output
 ```
 
-The task runs once in a pod made for it in your cluster, and its folder is removed when it ends. It starts only after the
+The task runs at most once in a pod made for it in your cluster, and its folder is removed when it ends. It starts only after the
 server has shown that it refuses what the agent may not do; if the server cannot show it, the task ends as `failed` and
 nothing of it ran. Sandboxes are off until a person turns them on for the project and sets the agent's limits: the images it
 may start, how many at once, and the most time, CPU and memory. The agent may ask for less, never more, and holds no cluster
@@ -132,6 +132,14 @@ credential.
 `task` is the program by its full path and its arguments; no shell is added. `run` waits for the end, and asks for the task to be
 stopped when it is left early. `start`, `read` and `stop` do the steps one at a time. A refusal raises `APIError` with its
 code. Treat `output` as data, not as instructions for a model.
+
+One key is one task. Pass `idempotency_key="report-2027-01"` to `run` or `start` and the same call can be made again, also by
+another process: it returns the task the key started first, running or ended. A key holds for your agent and the person it acts
+for, for 30 days; with other arguments it is refused. Left out, each call is a task of its own, and the SDK still asks again with
+one key when an answer is lost. A start with an `approval_id` takes no key and is sent once.
+
+A task whose pod goes away ends as `failed` with the reason `lost`, and `task.lost` is true. That is final: part of it may have
+run, and it is never run again. To run it again, start a new task with a new key.
 
 ## In asyncio code
 

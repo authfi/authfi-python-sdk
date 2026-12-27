@@ -10,9 +10,9 @@ For example::
     if outcome.task is not None and outcome.task.succeeded:
         print(outcome.task.output)
 
-The task runs once, in a pod made for it, and its folder is removed when it ends. It starts only after the server has
-shown that it refuses what the agent may not do; otherwise it ends as ``failed`` and nothing of it ran. An agent may ask
-for less than the limits set for it in AuthFI, never more, and holds no cluster credential.
+The task runs at most once, in a pod made for it, and its folder is removed when it ends. It starts only after the
+server has shown that it refuses what the agent may not do; otherwise it ends as ``failed`` and nothing of it ran. An
+agent may ask for less than the limits set for it in AuthFI, never more, and holds no cluster credential.
 """
 
 from __future__ import annotations
@@ -22,9 +22,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from authfi._protocol.ids import idempotency_key
-from authfi._protocol.sandbox import SandboxTask, start_arguments, task_of
-from authfi.errors import AuthFIError, WaitTimeout
+from authfi._protocol.sandbox import SandboxTask, start_arguments, task_key, task_of
+from authfi.errors import AuthFIError, TransportError, WaitTimeout
 
 if TYPE_CHECKING:
     from authfi.gateway import AsyncGateway, Gateway
@@ -39,6 +38,11 @@ class SandboxOutcome:
     kind: Literal["accepted", "approval_required"]
     task: SandboxTask | None = None
     approval_id: str | None = None
+
+
+def _answer_lost(left: BaseException) -> bool:
+    """Whether a start ended with no answer: the connection failed, or the caller stopped waiting."""
+    return isinstance(left, TransportError) or not isinstance(left, Exception)
 
 
 def _too_long(task: SandboxTask, timeout: float) -> WaitTimeout:
@@ -62,24 +66,43 @@ class Sandbox:
         cluster_id: str | None = None,
         namespace: str | None = None,
         approval_id: str | None = None,
+        idempotency_key: str | None = None,
         timeout: float | None = None,
         poll_interval: float = 2.0,
     ) -> SandboxOutcome:
         """Start the task and wait for it to end.
 
+        One ``idempotency_key`` is one task: running again with the same key and the same arguments waits for the task
+        that is there, or returns how it ended, and never runs it twice. Left out, each call is a task of its own.
+
         Leaving early (``timeout``, an error, an interrupt) asks for the task to be stopped. Raises
         :class:`~authfi.APIError` with the code of a refusal and :class:`~authfi.WaitTimeout` after ``timeout`` seconds.
         """
-        started = self.start(
-            image,
-            task,
-            max_seconds=max_seconds,
-            cpu_millis=cpu_millis,
-            memory_mib=memory_mib,
-            cluster_id=cluster_id,
-            namespace=namespace,
-            approval_id=approval_id,
-        )
+        key = task_key(idempotency_key, approval_id)
+
+        def ask() -> SandboxOutcome:
+            return self.start(
+                image,
+                task,
+                max_seconds=max_seconds,
+                cpu_millis=cpu_millis,
+                memory_mib=memory_mib,
+                cluster_id=cluster_id,
+                namespace=namespace,
+                approval_id=approval_id,
+                idempotency_key=key,
+            )
+
+        try:
+            started = ask()
+        except BaseException as left:
+            # The task may have started and its answer been lost. The same key names it, so it can be stopped.
+            if key is not None and _answer_lost(left):
+                with contextlib.suppress(AuthFIError):
+                    known = ask().task
+                    if known is not None and not known.ended:
+                        self.stop(known.id)
+            raise
         now = started.task
         if now is None:
             return started
@@ -108,8 +131,13 @@ class Sandbox:
         cluster_id: str | None = None,
         namespace: str | None = None,
         approval_id: str | None = None,
+        idempotency_key: str | None = None,
     ) -> SandboxOutcome:
-        """Ask for the task and return at once. A limit left out is the agent's own."""
+        """Ask for the task and return at once. A limit left out is the agent's own.
+
+        With an ``idempotency_key`` a start whose answer was lost can be asked again, also by another process: it
+        returns the task the key started first. The same key with other arguments is refused.
+        """
         arguments = start_arguments(
             image,
             task,
@@ -120,7 +148,7 @@ class Sandbox:
             namespace=namespace,
         )
         answer, held = self._gateway._sandbox(  # pyright: ignore[reportPrivateUsage]
-            "start", arguments, approval_id=approval_id, key=idempotency_key()
+            "start", arguments, approval_id=approval_id, key=task_key(idempotency_key, approval_id)
         )
         if held is not None:
             return SandboxOutcome("approval_required", approval_id=held)
@@ -157,20 +185,36 @@ class AsyncSandbox:
         cluster_id: str | None = None,
         namespace: str | None = None,
         approval_id: str | None = None,
+        idempotency_key: str | None = None,
         timeout: float | None = None,
         poll_interval: float = 2.0,
     ) -> SandboxOutcome:
         """See :meth:`Sandbox.run`."""
-        started = await self.start(
-            image,
-            task,
-            max_seconds=max_seconds,
-            cpu_millis=cpu_millis,
-            memory_mib=memory_mib,
-            cluster_id=cluster_id,
-            namespace=namespace,
-            approval_id=approval_id,
-        )
+        key = task_key(idempotency_key, approval_id)
+
+        async def ask() -> SandboxOutcome:
+            return await self.start(
+                image,
+                task,
+                max_seconds=max_seconds,
+                cpu_millis=cpu_millis,
+                memory_mib=memory_mib,
+                cluster_id=cluster_id,
+                namespace=namespace,
+                approval_id=approval_id,
+                idempotency_key=key,
+            )
+
+        try:
+            started = await ask()
+        except BaseException as left:
+            # The task may have started and its answer been lost. The same key names it, so it can be stopped.
+            if key is not None and _answer_lost(left):
+                with contextlib.suppress(AuthFIError):
+                    known = (await ask()).task
+                    if known is not None and not known.ended:
+                        await self.stop(known.id)
+            raise
         now = started.task
         if now is None:
             return started
@@ -199,6 +243,7 @@ class AsyncSandbox:
         cluster_id: str | None = None,
         namespace: str | None = None,
         approval_id: str | None = None,
+        idempotency_key: str | None = None,
     ) -> SandboxOutcome:
         """See :meth:`Sandbox.start`."""
         arguments = start_arguments(
@@ -211,7 +256,7 @@ class AsyncSandbox:
             namespace=namespace,
         )
         answer, held = await self._gateway._sandbox(  # pyright: ignore[reportPrivateUsage]
-            "start", arguments, approval_id=approval_id, key=idempotency_key()
+            "start", arguments, approval_id=approval_id, key=task_key(idempotency_key, approval_id)
         )
         if held is not None:
             return SandboxOutcome("approval_required", approval_id=held)

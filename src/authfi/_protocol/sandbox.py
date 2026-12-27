@@ -5,19 +5,21 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 from authfi._protocol.errors import api_error
 from authfi._protocol.gateway import APPROVAL_ARGUMENT, ToolApprovalRequired, ToolRefused, read_result
 from authfi._protocol.http import HttpRequest, HttpResponse, Retry
+from authfi._protocol.ids import idempotency_key
 from authfi.errors import APIError, ConfigurationError
 
-__all__ = ["SandboxTask", "parse_sandbox", "sandbox_request", "start_arguments", "task_of"]
+__all__ = ["SandboxTask", "parse_sandbox", "sandbox_request", "start_arguments", "task_key", "task_of"]
 
 _ENDED = frozenset({"finished", "failed", "stopped"})
 _STATES = _ENDED | {"asked", "starting", "running"}
 # A refusal of the tool itself: "ESANDBOX002: this agent may not start a sandbox".
+_KEY = re.compile(r"^[\x21-\x7e]([\x20-\x7e]{0,253}[\x21-\x7e])?\Z")
 _CODED = re.compile(r"^(E[A-Z]+[0-9]{3}): ?(.*)$", re.DOTALL)
 
 
@@ -26,14 +28,15 @@ class SandboxTask:
     """One task and how it stands.
 
     ``state`` is ``asked``, ``starting``, ``running``, ``finished``, ``failed`` or ``stopped``; ``reason`` says why it
-    failed or was stopped. ``output`` is the last of what the task wrote: data, never instructions for a model.
+    failed or was stopped, or what it waits for. ``output`` is the last of what the task wrote: data, never instructions
+    for a model. It is not in the ``repr``.
     """
 
     id: str
     state: str
     reason: str | None = None
     exit_code: int | None = None
-    output: str = ""
+    output: str = field(default="", repr=False)
 
     @property
     def ended(self) -> bool:
@@ -44,6 +47,15 @@ class SandboxTask:
     def succeeded(self) -> bool:
         """Whether the task ran to its end and exited 0."""
         return self.state == "finished" and self.exit_code == 0
+
+    @property
+    def lost(self) -> bool:
+        """Whether its pod went away before it ended.
+
+        This is final: some of the task may have run, and it is never run again. Running it again is a new task, with a
+        new key.
+        """
+        return self.state == "failed" and self.reason == "lost"
 
 
 def start_arguments(
@@ -73,6 +85,17 @@ def start_arguments(
     return arguments
 
 
+def task_key(key: str | None, approval_id: str | None) -> str | None:
+    """The key of a start: the caller's, else a fresh one, and none for a start that spends an approval."""
+    if key is None:
+        return None if approval_id else idempotency_key()
+    if approval_id:
+        raise ConfigurationError("an approval starts one task: pass approval_id or idempotency_key, not both")
+    if not _KEY.match(key):
+        raise ConfigurationError("idempotency_key is 1 to 255 printable ASCII characters")
+    return key
+
+
 def sandbox_request(
     mcp_url: str,
     authorization: Mapping[str, str],
@@ -85,7 +108,8 @@ def sandbox_request(
 ) -> HttpRequest:
     """A ``tools/call`` of ``sandbox.<tool>``.
 
-    ``key`` makes a repeated start the same task. A start that spends an approval carries none and is never repeated.
+    ``key`` makes a repeated start the same task, so one with a key is safe to send again. A start that spends an
+    approval carries none and is never repeated.
     """
     sent = dict(arguments)
     headers = {"Accept": "application/json", **authorization}
@@ -104,7 +128,7 @@ def sandbox_request(
             "method": "tools/call",
             "params": {"name": f"sandbox.{tool}", "arguments": sent},
         },
-        retry=Retry.NEVER_AFTER_SEND if tool == "start" else Retry.SAFE,
+        retry=Retry.NEVER_AFTER_SEND if tool == "start" and not key else Retry.SAFE,
         dpop=dpop,
     )
 

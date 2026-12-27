@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterator
 from typing import Any
@@ -118,6 +119,83 @@ def test_a_held_start_is_asked_again_with_the_approval_and_never_repeated(
     assert door.sent[0][2] is None
 
 
+def test_a_start_whose_answer_was_lost_is_asked_again_with_the_same_key(
+    agent: AgentAuth, platform: AgentPlatform
+) -> None:
+    door = Door(platform, json_response({}, 502), run_result("finished", exit_code=0))
+    task = agent.sandbox.start(IMAGE, TASK).task
+    assert task is not None
+    assert task.id == "sb-1"
+    assert door.tools == ["sandbox.start", "sandbox.start"]
+    assert door.sent[0][2]
+    assert door.sent[0] == door.sent[1]
+
+
+def test_one_key_of_the_caller_is_one_task(agent: AgentAuth, platform: AgentPlatform) -> None:
+    door = Door(platform, run_result("finished", exit_code=0))
+    agent.sandbox.run(IMAGE, TASK, idempotency_key="report-2027-01")
+    agent.sandbox.start(IMAGE, TASK, idempotency_key="report-2027-01")
+    agent.sandbox.start(IMAGE, TASK)
+    agent.sandbox.start(IMAGE, TASK)
+    keys = [key for _, _, key in door.sent]
+    assert keys[:2] == ["report-2027-01"] * 2
+    assert len(set(keys)) == 3
+    for bad in ("", " ", "k" * 256, "a\nb", "\u00e9"):
+        with pytest.raises(ConfigurationError):
+            agent.sandbox.start(IMAGE, TASK, idempotency_key=bad)
+    with pytest.raises(ConfigurationError):
+        agent.sandbox.run(IMAGE, TASK, idempotency_key="k", approval_id="apr-9")
+    assert len(door.sent) == 4
+
+
+def test_a_start_that_spends_an_approval_is_not_repeated(agent: AgentAuth, platform: AgentPlatform) -> None:
+    door = Door(platform, json_response({}, 502))
+    with pytest.raises(AuthFIError):
+        agent.sandbox.run(IMAGE, TASK, approval_id="apr-9")
+    assert door.tools == ["sandbox.start"]
+
+
+def test_leaving_while_the_start_waits_stops_the_task_the_key_names(
+    agent: AgentAuth, platform: AgentPlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    door = Door(platform, run_result("asked"))
+    start, calls = type(agent.sandbox).start, 0
+
+    def interrupted(self: Any, *args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        answer = start(self, *args, **kwargs)
+        if calls == 1:
+            raise KeyboardInterrupt  # the request went out and its answer was never read
+        return answer
+
+    monkeypatch.setattr(type(agent.sandbox), "start", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        agent.sandbox.run(IMAGE, TASK)
+    assert door.tools == ["sandbox.start", "sandbox.start", "sandbox.stop"]
+    assert door.sent[0][2] == door.sent[1][2]
+
+
+def test_a_refused_start_is_not_asked_again(agent: AgentAuth, platform: AgentPlatform) -> None:
+    door = Door(platform, text_result("ESANDBOX002: this agent may not start a sandbox", error=True))
+    with pytest.raises(APIError):
+        agent.sandbox.run(IMAGE, TASK)
+    assert door.tools == ["sandbox.start"]
+
+
+def test_lost_is_an_end_and_the_output_is_not_in_the_repr(agent: AgentAuth, platform: AgentPlatform) -> None:
+    door = Door(platform, run_result("failed", reason="lost", output="card 4111"))
+    task = agent.sandbox.run(IMAGE, TASK).task
+    assert task is not None
+    assert (task.lost, task.ended, task.succeeded) == (True, True, False)
+    assert door.tools == ["sandbox.start"]  # it is not run again
+    assert "4111" not in repr(task)
+    Door(platform, run_result("failed", reason="time_limit"))
+    other = agent.sandbox.run(IMAGE, TASK).task
+    assert other is not None
+    assert not other.lost
+
+
 def test_leaving_early_asks_for_a_stop(
     agent: AgentAuth, platform: AgentPlatform, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -188,11 +266,31 @@ async def test_the_asyncio_side(platform: AgentPlatform, key: AgentKey, clock: F
         assert done.task.succeeded
         Door(platform, held_result("apr-1"))
         assert (await sandbox.run(IMAGE, TASK)).approval_id == "apr-1"
+        door = Door(platform, json_response({}, 502), run_result("finished", exit_code=0))
+        again = await sandbox.run(IMAGE, TASK, idempotency_key="k-1")
+        assert again.task is not None
+        assert again.task.succeeded
+        assert [key for _, _, key in door.sent] == ["k-1", "k-1"]
+        Door(platform, held_result("apr-1"))
         with pytest.raises(AuthFIError, match="apr-1"):
             await sandbox.read("sb-1")
         door = Door(platform, run_result("running"))
         with pytest.raises(WaitTimeout):
             await sandbox.run(IMAGE, TASK, timeout=3)
+        door, asked = Door(platform, run_result("asked")), 0
+
+        def cancelled(request: httpx.Request) -> httpx.Response:
+            nonlocal asked
+            asked += 1
+            answer = door(request)
+            if asked == 1:
+                raise asyncio.CancelledError  # the request went out and the wait for its answer was cancelled
+            return answer
+
+        platform.route("POST", "/gateway/mcp", cancelled)
+        with pytest.raises(asyncio.CancelledError):
+            await sandbox.run(IMAGE, TASK)
+        assert door.sent[0][2] == door.sent[1][2]
         assert door.tools[-1] == "sandbox.stop"
         platform.route("POST", "/gateway/mcp", json_response(tool_answer(held_result("apr-2"))))
         with pytest.raises(AuthFIError, match="apr-2"):
