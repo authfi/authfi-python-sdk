@@ -53,7 +53,7 @@ langchain = ["langchain-core>=1.0,<2"]
 # The ready-made Claude model. Its private seam is pinned to the tested minor.
 langchain-anthropic = ["authfi[langchain]", "langchain-anthropic>=1.7,<1.8"]
 langgraph = [
-    "authfi[langchain]",
+    "authfi[langchain-anthropic]",
     "langgraph>=1.2,<2",
     "langchain-mcp-adapters>=0.3.2,<0.4",
     "mcp>=1.30,<2",

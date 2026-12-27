@@ -46,7 +46,7 @@ from typing import Any, cast
 
 from authfi import _cloud, _dpop
 from authfi._clock import Clock
-from authfi._protocol.agent import Presenter
+from authfi._protocol.agent import Presenter, TaskPending, group_task_request, parse_group_task_start
 from authfi._protocol.discovery import ServerMetadata
 from authfi._protocol.http import Flow, HttpRequest, call
 from authfi._protocol.instance import POP_TYP as _POP_TYP
@@ -73,6 +73,7 @@ from authfi.agents.agent import (
     AsyncAgentAuth,
     _AgentResource,  # pyright: ignore[reportPrivateUsage]
     _AsyncAgentResource,  # pyright: ignore[reportPrivateUsage]
+    _ciba_endpoint,  # pyright: ignore[reportPrivateUsage]
     _exchange_supported,  # pyright: ignore[reportPrivateUsage]
     _Minted,  # pyright: ignore[reportPrivateUsage]
 )
@@ -527,6 +528,11 @@ class InstanceAuth(AgentAuth):
         origin = self.project.resolve_api_origin()
         return lambda: self._renewed(origin)
 
+    @property
+    def observing(self) -> bool:
+        """Whether this instance was admitted only to be observed, with no approved version."""
+        return self._core.config.is_observe
+
     def _renewed(self, origin: str) -> Flow[Attestation]:
         return self._core.ensure(origin, self._clock, self.refresh_skew)
 
@@ -671,6 +677,22 @@ class AsyncInstanceAuth(AsyncAgentAuth):
 
     def _renewed(self, origin: str) -> Flow[Attestation]:
         return self._core.ensure(origin, self._clock, self.refresh_skew)
+
+    @property
+    def observing(self) -> bool:
+        """Whether this instance was admitted only to be observed, with no approved version."""
+        return self._core.config.is_observe
+
+    async def _request_group_task(self, template: str) -> TaskPending:
+        """Ask ``template``'s approval group for a task, held by this instance's key; wait with :meth:`await_task`."""
+        metadata = await self.project.metadata()
+        self._task_key(metadata)
+        present = await self._presenter()
+        if present is None:
+            raise ConfigurationError("this credential cannot present its own token, so it cannot ask for a task")
+        request = group_task_request(_ciba_endpoint(metadata), self.agent_id, present, template)
+        with self._explaining():
+            return parse_group_task_start(await self._send_presented(request, present))
 
     async def _attest(self) -> Attestation:
         core = self._core

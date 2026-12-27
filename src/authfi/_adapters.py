@@ -6,6 +6,7 @@ import importlib
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
+from authfi._run_task import RunTask, for_run
 from authfi.agents import AgentAuth, AsyncAgentAuth
 from authfi.agents.task import AsyncTask, Task
 from authfi.errors import ConfigurationError
@@ -33,7 +34,7 @@ def _project(source: object, project: object) -> Any:
 
 def _agents_own(source: object, project: object) -> Gateway | AsyncGateway | None:
     if isinstance(
-        source, AgentAuth | AsyncAgentAuth | ClientCredentials | AsyncClientCredentials | Task | AsyncTask
+        source, AgentAuth | AsyncAgentAuth | ClientCredentials | AsyncClientCredentials | Task | AsyncTask | RunTask
     ) and (project is None or project is source.project):
         return source.gateway()
     return None
@@ -48,6 +49,7 @@ def gateway_for(
     on the same credential shares it (and its HTTP clients, and its run), and it holds a token for each door; a token
     the agent holds for a person gets a gateway of its own, with a token for the MCP door only.
     """
+    source = for_run(source)
     shared = _agents_own(source, project)
     if shared is not None:
         return shared
@@ -67,6 +69,7 @@ def async_gateway_for(source: AsyncTokenSource, project: AsyncAuthFI | None = No
             "this framework runs on asyncio: build the credential from AsyncAuthFI (an AsyncAgentAuth, or the "
             "AsyncDelegatedToken it returns)"
         )
+    source = for_run(source)
     shared = _agents_own(source, project)
     if isinstance(shared, AsyncGateway):
         return shared
