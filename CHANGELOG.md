@@ -12,6 +12,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `agent.sandbox.run(image, task)` runs one task in a sandbox of its own, in your cluster, within the limits set for the agent.
 - An agent on a cloud runtime signs in with its cloud identity: an AWS IAM role (the `aws` extra)
   or a Google service account's ID token, found by `authfi.connect()` when there is no device key and no
   service-account token. `AUTHFI_EVIDENCE` chooses one.

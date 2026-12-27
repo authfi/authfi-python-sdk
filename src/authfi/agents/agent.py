@@ -84,6 +84,7 @@ from authfi.errors import (
     WaitTimeout,
 )
 from authfi.gateway import AsyncCloudAccess, AsyncGateway, CloudAccess, Gateway
+from authfi.sandbox import AsyncSandbox, Sandbox
 from authfi.secret import Secret
 from authfi.tokens import AsyncTokenSource, Destinations, TokenSource, check_destination
 from authfi.verify import Principal
@@ -1315,6 +1316,11 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
         """Short-lived cloud credentials through the gateway: ``agent.cloud.credentials(account, role)``."""
         return self._gateway.cloud
 
+    @property
+    def sandbox(self) -> Sandbox:
+        """One task in a sandbox of its own, through the gateway: ``agent.sandbox.run(image, task)``."""
+        return self._gateway.sandbox
+
     # --- the gateways --------------------------------------------------------------------------------
 
     def gateway(self) -> Gateway:
@@ -1815,6 +1821,11 @@ class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
     def cloud(self) -> AsyncCloudAccess:
         """Short-lived cloud credentials through the gateway: ``agent.cloud.credentials(account, role)``."""
         return self._gateway.cloud
+
+    @property
+    def sandbox(self) -> AsyncSandbox:
+        """One task in a sandbox of its own, through the gateway: ``agent.sandbox.run(image, task)``."""
+        return self._gateway.sandbox
 
     def gateway(self) -> AsyncGateway:
         """See :meth:`AgentAuth.gateway`."""

@@ -110,6 +110,29 @@ credential = outcome.credential       # access_key_id, secret_access_key (a Secr
 A refusal raises `APIError` with the gateway's code. `expires_in` is 1 to 900 seconds, the most the platform issues.
 `agent.cloud.credentials(account, role, duration)` is the same call.
 
+## One task in a sandbox
+
+```python
+outcome = agent.sandbox.run(
+    "registry.example.com/tools@sha256:...",
+    ["/usr/bin/python3", "/app/report.py"],
+    max_seconds=120,
+)
+if outcome.kind == "approval_required":
+    ...   # once a person has decided, call again with approval_id=outcome.approval_id
+task = outcome.task                   # state, reason, exit_code, output
+```
+
+The task runs once in a pod made for it in your cluster, and its folder is removed when it ends. It starts only after the
+server has shown that it refuses what the agent may not do; if the server cannot show it, the task ends as `failed` and
+nothing of it ran. Sandboxes are off until a person turns them on for the project and sets the agent's limits: the images it
+may start, how many at once, and the most time, CPU and memory. The agent may ask for less, never more, and holds no cluster
+credential.
+
+`task` is the program by its full path and its arguments; no shell is added. `run` waits for the end, and asks for the task to be
+stopped when it is left early. `start`, `read` and `stop` do the steps one at a time. A refusal raises `APIError` with its
+code. Treat `output` as data, not as instructions for a model.
+
 ## In asyncio code
 
 `AsyncAgentAuth.gateway()` gives an `AsyncGateway`, whose `http_client()` is an

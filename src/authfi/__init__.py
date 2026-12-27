@@ -92,6 +92,7 @@ from authfi.gateway import (
     ToolRefused,
 )
 from authfi.machine import AsyncClientCredentials, ClientCredentials
+from authfi.sandbox import AsyncSandbox, Sandbox, SandboxOutcome, SandboxTask
 from authfi.secret import Secret
 from authfi.signin import (
     AsyncPersonSession,
@@ -164,6 +165,7 @@ __all__ = [
     "AsyncInMemoryTokenStore",
     "AsyncMultiIssuerVerifier",
     "AsyncPersonSession",
+    "AsyncSandbox",
     "AsyncTask",
     "AsyncTokenSource",
     "AsyncTokenStore",
@@ -206,6 +208,9 @@ __all__ = [
     "PendingSignIn",
     "PersonSession",
     "Principal",
+    "Sandbox",
+    "SandboxOutcome",
+    "SandboxTask",
     "Secret",
     "ServerMetadata",
     "SignedIn",

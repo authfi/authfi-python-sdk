@@ -19,6 +19,7 @@ PAIRS: list[tuple[type, type]] = [
     (authfi.TokenSource, authfi.AsyncTokenSource),
     (authfi.InMemoryTokenStore, authfi.AsyncInMemoryTokenStore),
     (authfi.Gateway, authfi.AsyncGateway),
+    (authfi.Sandbox, authfi.AsyncSandbox),
     (authfi.WebApp, authfi.AsyncWebApp),
     (authfi.PersonSession, authfi.AsyncPersonSession),
 ]
