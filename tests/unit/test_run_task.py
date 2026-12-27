@@ -16,6 +16,7 @@ import pytest
 import authfi
 from authfi import _dpop, _run_task
 from authfi._adapters import async_gateway_for
+from authfi._protocol.agent import group_task_request
 from authfi._run_task import RunTask, for_run
 from authfi.agents import AgentAuth, AsyncAgentAuth
 from authfi.agents.agent import _AgentResource, _AsyncAgentResource  # pyright: ignore[reportPrivateUsage]
@@ -39,6 +40,8 @@ class GroupTaskPlatform(InstancePlatform):
     #: How many starts answer ``slow_down`` before one is taken.
     busy: int = 0
     holder: dict[str, Any] = field(default_factory=dict[str, Any])
+    #: The task id a start answers with.
+    mandate_id: str | None = MANDATE
 
     def _instance_ciba_start(self, request: httpx.Request) -> httpx.Response:
         claims, refusal = self._instance_agent(request)
@@ -53,7 +56,7 @@ class GroupTaskPlatform(InstancePlatform):
         self.asked.append(form)
         self.holder = claims["cnf"]
         return json_response(
-            {"auth_req_id": "req-task", "expires_in": 300, "interval": 1, "authfi_mandate_id": MANDATE}
+            {"auth_req_id": "req-task", "expires_in": 300, "interval": 1, "authfi_mandate_id": self.mandate_id}
         )
 
     def _token(self, request: httpx.Request) -> httpx.Response:
@@ -280,3 +283,33 @@ async def test_the_langgraph_helper_takes_the_template_from_the_environment(
     assert integration.gateway is integration.source.gateway()
     assert integration.agent_id == agent.agent_id
     await agent.project.aclose()
+
+
+@pytest.mark.parametrize("mandate_id", [None, ""])
+async def test_a_start_answered_without_the_tasks_id_is_refused_and_never_polled(
+    platform: GroupTaskPlatform, token_file: Path, mandate_id: str | None
+) -> None:
+    platform.mandate_id = mandate_id
+    agent = connect(platform, token_file)
+    source = for_run(agent, TEMPLATE)
+    with pytest.raises(authfi.OAuthError, match="without its id"):
+        await source.headers("POST", agent.gateway().mcp_url)
+    assert platform.polls == 0
+    await agent.project.aclose()
+
+
+@pytest.mark.parametrize(
+    ("template", "params", "words"),
+    [
+        (" ", None, "template is required"),
+        (TEMPLATE, ["not", "a", "mapping"], "params"),
+        (TEMPLATE, {"amount": float("nan")}, "params must be JSON"),
+        (TEMPLATE, {"amount": object()}, "params must be JSON"),
+    ],
+)
+def test_a_task_that_cannot_be_named_is_refused_before_anything_is_sent(template: str, params: Any, words: str) -> None:
+    def present(method: str, url: str) -> dict[str, str]:
+        raise AssertionError("no token is presented for a request that is never built")
+
+    with pytest.raises(authfi.ConfigurationError, match=words):
+        group_task_request("https://acme.authfi.app/ciba", "agent-1", present, template, params)
