@@ -99,6 +99,8 @@ class Sandbox:
                 idempotency_key=key,
             )
 
+        # The credential first: it may wait for a person, and leaving before anything was sent leaves no task to stop.
+        self._gateway.source.headers("POST", self._gateway.mcp_url)
         try:
             started = ask()
         except BaseException as left:
@@ -214,6 +216,8 @@ class AsyncSandbox:
                 idempotency_key=key,
             )
 
+        # The credential first: it may wait for a person, and leaving before anything was sent leaves no task to stop.
+        await self._gateway.source.headers("POST", self._gateway.mcp_url)
         try:
             started = await ask()
         except BaseException as left:

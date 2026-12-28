@@ -177,6 +177,48 @@ def test_leaving_while_the_start_waits_stops_the_task_the_key_names(
     assert door.sent[0][2] == door.sent[1][2]
 
 
+def test_leaving_while_the_credential_is_waited_for_sends_nothing(
+    agent: AgentAuth, platform: AgentPlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    door, waits = Door(platform, run_result("asked")), 0
+
+    def interrupted(method: str, url: str) -> dict[str, str]:
+        nonlocal waits
+        waits += 1
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(agent.sandbox._gateway.source, "headers", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        agent.sandbox.run(IMAGE, TASK)
+    assert (waits, door.sent) == (1, [])
+
+
+async def test_a_cancel_while_the_credential_waits_for_a_person_ends_at_once(
+    platform: AgentPlatform, key: AgentKey, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as aaf:
+        sandbox = aaf.agent(AGENT, key).sandbox
+        door = Door(platform, run_result("finished", exit_code=0))
+        source, waiting, approved = sandbox._gateway.source, asyncio.Event(), asyncio.Event()
+        headers = source.headers
+
+        async def held(method: str, url: str) -> dict[str, str]:
+            waiting.set()
+            await approved.wait()
+            return await headers(method, url)
+
+        monkeypatch.setattr(source, "headers", held)
+        run = asyncio.ensure_future(sandbox.run(IMAGE, TASK))
+        await waiting.wait()
+        run.cancel()
+        ended, _ = await asyncio.wait({run}, timeout=2)
+        approved.set()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        assert ended == {run}
+        assert door.sent == []
+
+
 @pytest.mark.parametrize(("own_key", "stops"), [("report-1", 0), (None, 1)])
 def test_a_lost_connection_leaves_the_task_to_a_caller_who_can_name_it(
     agent: AgentAuth, platform: AgentPlatform, monkeypatch: pytest.MonkeyPatch, own_key: str | None, stops: int
