@@ -46,10 +46,14 @@ class Retry(enum.Enum):
     ``NEVER_AFTER_SEND``: the request may have created state (a code redeemed, an approval opened,
     a refresh token rotated). Retried only when it provably never left, and on 429 and on 503 with
     ``Retry-After``, which the platform answers before processing.
+
+    ``ONLY_IF_UNSENT``: any answer is final here, because the caller has its own wait. Retried only when it provably
+    never left.
     """
 
     SAFE = "safe"
     NEVER_AFTER_SEND = "never_after_send"
+    ONLY_IF_UNSENT = "only_if_unsent"
 
 
 def _reject_constant(name: str) -> Any:

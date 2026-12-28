@@ -87,6 +87,10 @@ TABLE: list[tuple[Retry, str, Fail, bool]] = [
     (Retry.NEVER_AFTER_SEND, "503 without Retry-After", status(503), False),
     (Retry.NEVER_AFTER_SEND, "503 with Retry-After", status(503, "1"), True),
     (Retry.NEVER_AFTER_SEND, "502", status(502), False),
+    (Retry.ONLY_IF_UNSENT, "refused connection", connect_error, True),
+    (Retry.ONLY_IF_UNSENT, "reset after send", read_error, False),
+    (Retry.ONLY_IF_UNSENT, "429", status(429), False),
+    (Retry.ONLY_IF_UNSENT, "503 with Retry-After", status(503, "1"), False),
     (Retry.NEVER_AFTER_SEND, "400 refusal", status(400), False),
 ]
 

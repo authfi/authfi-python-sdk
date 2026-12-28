@@ -24,8 +24,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import weakref
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from authfi import _langsmith_steps, _steps
@@ -138,6 +140,10 @@ class _CurrentToken(AuthBase):
         self._source = source
         self._loop = loop
 
+    def follow(self, source: TokenSource | AsyncTokenSource, loop: asyncio.AbstractEventLoop | None) -> None:
+        """Authenticate every later export as ``source``."""
+        self._source, self._loop = source, loop
+
     def _loop_for(self) -> asyncio.AbstractEventLoop:
         loop = self._loop
         if loop is None:
@@ -209,9 +215,14 @@ class AuthFISpanExporter(SpanExporter):
     ) -> None:
         self._capture_content = capture_content
         url = endpoint or endpoint_for(source)
-        session = _NonceSession(_CurrentToken(source, loop))
+        self._auth = _CurrentToken(source, loop)
+        session = _NonceSession(self._auth)
         self._inner = OTLPSpanExporter(endpoint=url, session=session, timeout=timeout)
         self.endpoint = url
+
+    def follow(self, source: TokenSource | AsyncTokenSource, loop: asyncio.AbstractEventLoop | None = None) -> None:
+        """Send every later export as ``source``, a newer credential of the same agent or client."""
+        self._auth.follow(source, loop)
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
         """Send ``spans``; a failure (including a token that could not be renewed) is logged and reported."""
@@ -235,6 +246,10 @@ class StepAttributes(SpanProcessor):
     """Tags every span ``authfi.agent_id`` (or ``authfi.client_id``) and the credential's current ``authfi.run_id``."""
 
     def __init__(self, source: TokenSource | AsyncTokenSource) -> None:
+        self._source = source
+
+    def follow(self, source: TokenSource | AsyncTokenSource) -> None:
+        """Tag every later span as ``source``'s."""
         self._source = source
 
     def on_start(self, span: Span, parent_context: Context | None = None) -> None:
@@ -356,8 +371,37 @@ def exporter(
     return AuthFISpanExporter(source, capture_content=capture_content, loop=loop, endpoint=endpoint)
 
 
-#: The sources already registered on a provider, so a second call (a second integration) adds nothing.
-_registered: weakref.WeakKeyDictionary[Any, weakref.WeakSet[Any]] = weakref.WeakKeyDictionary()
+@dataclass(slots=True)
+class _Registration:
+    """What :func:`register` added to a provider for one agent or client, and the credential it follows."""
+
+    source: TokenSource | AsyncTokenSource
+    steps: StepAttributes
+    langsmith: LangSmithAttributes
+    exporter: AuthFISpanExporter
+
+    def follow(self, source: TokenSource | AsyncTokenSource, loop: asyncio.AbstractEventLoop | None) -> None:
+        if source is self.source:
+            return
+        self.source = source
+        self.steps.follow(source)
+        self.langsmith.follow(source)
+        self.exporter.follow(source, loop)
+
+
+#: What is registered on a provider, by agent or client: a second call (a second integration, or the same agent
+#: connected again) adds nothing.
+_registered: weakref.WeakKeyDictionary[Any, dict[Any, _Registration]] = weakref.WeakKeyDictionary()
+_register_lock = threading.Lock()
+
+
+def _who(source: TokenSource | AsyncTokenSource) -> Any:
+    """The agent or client ``source`` signs in as, or ``source`` itself when it names neither."""
+    for name in ("agent_id", "client_id"):
+        value = getattr(source, name, None)
+        if isinstance(value, str) and value:
+            return name, value
+    return source
 
 
 def register(
@@ -371,7 +415,9 @@ def register(
     """Export this process's OpenTelemetry spans to AuthFI as ``source`` and return the provider.
 
     Uses ``tracer_provider`` if given, else the global SDK provider if there is one, else makes one and
-    makes it the global provider. Registering the same credential on a provider twice adds nothing.
+    makes it the global provider. Registering the same credential on a provider twice adds nothing. A newer
+    credential of the same agent or client takes the older one's place, so a program that connects again keeps one
+    exporter.
     """
     provider = tracer_provider
     if provider is None:
@@ -385,12 +431,21 @@ def register(
             raise ConfigurationError(
                 f"the tracer provider is a {type(current).__name__}, not the OpenTelemetry SDK's: pass tracer_provider="
             )
-    done = _registered.setdefault(provider, weakref.WeakSet())
-    if source in done:
-        return provider
-    provider.add_span_processor(StepAttributes(source))
-    provider.add_span_processor(LangSmithAttributes(source))
-    provider.add_span_processor(StepStructure())
-    provider.add_span_processor(BatchSpanProcessor(exporter(source, capture_content=capture_content, loop=loop)))
-    done.add(source)
+    key = (_who(source), endpoint_for(source), capture_content)
+    with _register_lock:
+        done = _registered.setdefault(provider, {})
+        if key in done:
+            done[key].follow(source, loop)
+            return provider
+        made = _Registration(
+            source,
+            StepAttributes(source),
+            LangSmithAttributes(source),
+            exporter(source, capture_content=capture_content, loop=loop),
+        )
+        provider.add_span_processor(made.steps)
+        provider.add_span_processor(made.langsmith)
+        provider.add_span_processor(StepStructure())
+        provider.add_span_processor(BatchSpanProcessor(made.exporter))
+        done[key] = made
     return provider

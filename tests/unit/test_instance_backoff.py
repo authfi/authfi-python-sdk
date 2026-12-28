@@ -247,6 +247,124 @@ def test_a_retry_after_beyond_the_cap_is_capped(platform: InstancePlatform, toke
     agent.project.close()
 
 
+def test_a_429_is_sent_once_and_a_short_retry_after_does_not_shorten_the_wait(
+    platform: InstancePlatform, token_file: Path
+) -> None:
+    clock = FakeClock()
+    platform.attest_answer = refuse("slow_down", 429, {"Retry-After": "1"})
+    agent = connect(platform, token_file, clock)
+    for expected, wait in ((1, 5), (2, 10), (3, 20), (4, 40), (5, 80)):
+        ask(platform, token_file, agent)
+        assert len(platform.attests) == expected
+        clock.advance(wait - 0.1)
+        call_many(agent, 5)
+        assert len(platform.attests) == expected
+        clock.advance(0.2)
+    agent.project.close()
+
+
+def test_the_opaque_401_waits_up_to_the_long_cap(platform: InstancePlatform, token_file: Path) -> None:
+    clock = FakeClock()
+    platform.attest_answer = refuse("unauthorized", 401)
+    agent = connect(platform, token_file, clock)
+    for _ in range(8):
+        clock.advance(400)
+        ask(platform, token_file, agent)
+    count = len(platform.attests)
+    clock.advance(299)
+    call_many(agent, 5)
+    assert len(platform.attests) == count
+    clock.advance(1.1)
+    ask(platform, token_file, agent)
+    assert len(platform.attests) == count + 1
+    agent.project.close()
+
+
+def test_connecting_again_does_not_shorten_the_wait(platform: InstancePlatform, token_file: Path) -> None:
+    clock = FakeClock()
+    platform.attest_answer = refuse("unauthorized", 401)
+    start = clock.monotonic()
+    while clock.monotonic() - start < 3600:
+        agent = connect(platform, token_file, clock)
+        ask(platform, token_file, agent)
+        agent.project.close()
+        clock.advance(20)
+    assert len(platform.attests) <= 18, "5, 10, 20, ... 300 s, each rounded up to the program's own 20 s"
+
+
+def test_many_credentials_of_one_agent_ask_once_when_the_wait_ends(
+    platform: InstancePlatform, token_file: Path
+) -> None:
+    clock = FakeClock()
+    platform.attest_answer = refuse("unauthorized", 401)
+    agents = [connect(platform, token_file, clock) for _ in range(20)]
+    for agent in agents:
+        ask(platform, token_file, agent)
+    assert len(platform.attests) == 1
+    clock.advance(5.1)
+    entered = threading.Barrier(20)
+
+    def slow() -> httpx.Response:
+        time.sleep(0.05)
+        return refuse("unauthorized", 401)()
+
+    platform.attest_answer = slow
+
+    def work(agent: InstanceAuth) -> None:
+        entered.wait()
+        with pytest.raises(APIError):
+            agent.token()
+
+    threads = [threading.Thread(target=work, args=(agent,)) for agent in agents]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(platform.attests) == 2
+    platform.attest_answer = None
+    clock.advance(10.1)
+    rotate(platform, token_file)
+    agents[0].token()
+    rotate(platform, token_file)
+    agents[1].token()
+    for agent in agents:
+        agent.project.close()
+
+
+def test_another_configuration_does_not_wait(platform: InstancePlatform, token_file: Path) -> None:
+    clock = FakeClock()
+    platform.attest_answer = refuse()
+    first = connect(platform, token_file, clock)
+    ask(platform, token_file, first)
+    second = connect(platform, token_file, clock, AUTHFI_CONFIG_VERSION="99")
+    ask(platform, token_file, second)
+    assert len(platform.attests) == 2
+    first.project.close()
+    second.project.close()
+
+
+def test_a_local_error_after_a_refusal_waits_the_base_and_keeps_the_growth(
+    platform: InstancePlatform, token_file: Path
+) -> None:
+    clock = FakeClock()
+    platform.attest_answer = refuse("unauthorized", 401)
+    agent = connect(platform, token_file, clock)
+    ask(platform, token_file, agent)
+    clock.advance(5.1)
+    with pytest.raises(ConfigurationError):  # the evidence token was used and has not been replaced yet
+        agent.token()
+    asked = challenges(platform)
+    call_many(agent, 5)
+    assert challenges(platform) == asked
+    clock.advance(5.1)
+    ask(platform, token_file, agent)
+    assert len(platform.attests) == 2
+    clock.advance(9.9)
+    call_many(agent, 5)
+    assert len(platform.attests) == 2
+    agent.project.close()
+
+
 def test_an_observing_instance_refused_with_the_opaque_401_is_held(
     platform: InstancePlatform, token_file: Path, tmp_path: Path
 ) -> None:

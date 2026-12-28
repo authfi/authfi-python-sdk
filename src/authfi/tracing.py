@@ -86,6 +86,10 @@ class LangSmithAttributes(SpanProcessor):
     def __init__(self, source: TokenSource | AsyncTokenSource | None = None) -> None:
         self._source = source
 
+    def follow(self, source: TokenSource | AsyncTokenSource) -> None:
+        """Name ``source``'s run on every later span."""
+        self._source = source
+
     def on_start(self, span: Span, parent_context: Context | None = None) -> None:
         """Set what the span does not already carry."""
         current = span.attributes or {}

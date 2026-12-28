@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from authfi import _cloud, _dpop
-from authfi._clock import Clock
+from authfi._clock import Clock, SystemClock
 from authfi._protocol.agent import Presenter, TaskPending, group_task_request, parse_group_task_start
 from authfi._protocol.discovery import ServerMetadata
 from authfi._protocol.http import Flow, HttpRequest, call
@@ -63,7 +63,7 @@ from authfi._protocol.instance import (
     parse_challenge,
     pop_claims,
 )
-from authfi._protocol.instance_backoff import AttestBackoff, AttestHold, note_retry_after
+from authfi._protocol.instance_backoff import AttestBackoff, note_retry_after, shared_hold
 from authfi._protocol.oauth import ACCESS_TOKEN_TYPE, ClientAuth, b64url, parse_token_response
 from authfi._protocol.retry import parse_retry_after
 from authfi._protocol.urls import origin_of
@@ -212,6 +212,7 @@ class _Core:
         config: Configuration | None,
         image_digest: str | None,
         backoff: AttestBackoff | None = None,
+        clock: Clock | None = None,
     ) -> None:
         if config is None:
             raise ConfigurationError(
@@ -232,7 +233,10 @@ class _Core:
         self._last_evidence: str | None = None
         self._aws = _cloud.AwsRole()
         self._fetched: str | None = None
-        self.hold = AttestHold(backoff or AttestBackoff())
+        timeline = None if clock is None or isinstance(clock, SystemClock) else clock
+        self.hold = shared_hold(
+            (issuer, agent_id, evidence, config, image_digest, timeline), backoff or AttestBackoff()
+        )
         self.attest_lock = threading.Lock()
         self.attest_alock = asyncio.Lock()
 
@@ -461,7 +465,7 @@ class InstanceAuth(AgentAuth):
         attest_backoff: AttestBackoff | None = None,
     ) -> None:
         self._init(project, agent_id, cast("Signer", _InstanceSigner()), resource=resource, refresh_skew=refresh_skew)
-        self._core = _Core(evidence, self.agent_id, project.issuer, config, image_digest, attest_backoff)
+        self._core = _Core(evidence, self.agent_id, project.issuer, config, image_digest, attest_backoff, self._clock)
         self._auth = ClientAuth.attested(self.agent_id, lambda: self._core.present(self._clock.time()))
 
     @classmethod
@@ -550,7 +554,7 @@ class InstanceAuth(AgentAuth):
                     self._renewed(self.project.resolve_api_origin())
                 )
             except AuthFIError as error:
-                core.hold.failed(error, self._clock.monotonic(), observing=core.config.is_observe)
+                core.hold.failed(error, self._clock.monotonic())
                 raise
             core.hold.succeeded()
         self._log.debug("instance %s of agent %s attested", attestation.instance_id, self.agent_id)
@@ -612,7 +616,7 @@ class AsyncInstanceAuth(AsyncAgentAuth):
         super().__init__(
             project, agent_id, cast("Signer", _InstanceSigner()), resource=resource, refresh_skew=refresh_skew
         )
-        self._core = _Core(evidence, self.agent_id, project.issuer, config, image_digest, attest_backoff)
+        self._core = _Core(evidence, self.agent_id, project.issuer, config, image_digest, attest_backoff, self._clock)
         self._auth = ClientAuth.attested(self.agent_id, lambda: self._core.present(self._clock.time()))
 
     @classmethod
@@ -711,7 +715,7 @@ class AsyncInstanceAuth(AsyncAgentAuth):
                     self._renewed(origin)
                 )
             except AuthFIError as error:
-                core.hold.failed(error, self._clock.monotonic(), observing=core.config.is_observe)
+                core.hold.failed(error, self._clock.monotonic())
                 raise
             core.hold.succeeded()
         self._log.debug("instance %s of agent %s attested", attestation.instance_id, self.agent_id)

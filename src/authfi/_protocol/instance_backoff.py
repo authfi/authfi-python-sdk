@@ -1,14 +1,19 @@
 """How long an instance waits before it asks to be attested again after a refusal. No I/O.
 
-A refusal that needs a person (the configuration is not approved, the instance is observe-only) is terminal
-until that person acts, so the instance holds it and raises it again without sending a request. A platform that
-cannot answer, or that rate-limits, is held for a shorter time.
+A refusal that needs a person (the agent is not active, the configuration is not approved, the instance is
+observe-only) is held and raised again without sending a request, for a wait that grows up to ``max``. A platform
+that cannot answer is held for a shorter time.
+
+The wait belongs to the agent, not to one credential object: every credential of this process that signs in as the
+same agent, with the same evidence and configuration, shares it. So a program that drops a refused credential and
+connects again still waits, and when the wait ends one credential asks for all of them.
 """
 
 from __future__ import annotations
 
 import random
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
@@ -16,12 +21,14 @@ from enum import Enum
 from authfi._protocol.instance import OBSERVE_ONLY_CODES
 from authfi.errors import AuthFIError, ConfigurationError, TransportError
 
-__all__ = ["AttestBackoff", "AttestHold", "Kind", "classify", "note_retry_after"]
+__all__ = ["AttestBackoff", "AttestHold", "Kind", "classify", "forget_holds", "note_retry_after", "shared_hold"]
 
 #: The refusal codes that stay until a person approves a configuration.
 TERMINAL_CODES = frozenset({"config_not_approved", *OBSERVE_ONLY_CODES})
 _RETRY_AFTER_KEY = "_retry_after"
 _MAX_DOUBLINGS = 30
+#: How many agents' waits a process keeps; the oldest goes first.
+_MAX_HOLDS = 1024
 
 
 class Kind(Enum):
@@ -38,7 +45,7 @@ class AttestBackoff:
 
     Attributes:
         base: seconds before the second attempt; each further failure doubles it.
-        max: the cap, in seconds, after a refusal that needs a person, and on a ``Retry-After``.
+        max: the cap, in seconds, after a 401, a 429 or a refusal that needs a person, and on a ``Retry-After``.
         unavailable_max: the cap, in seconds, after a 5xx, a network failure or another refusal.
         rng: ``(low, high)`` to a random float; the wait is its ceiling times ``rng(0.5, 1.0)``.
     """
@@ -61,14 +68,14 @@ class AttestBackoff:
         return ceiling * self.rng(0.5, 1.0)
 
 
-def classify(error: AuthFIError, *, observing: bool = False) -> Kind | None:
+def classify(error: AuthFIError) -> Kind | None:
     """What kind of failure ``error`` is, or ``None`` when no request was answered to hold (a local error)."""
     status = error.status
     if status == 429:
         return Kind.RATE_LIMITED
     if error.code in TERMINAL_CODES and status is not None and 400 <= status < 500:
         return Kind.TERMINAL
-    if observing and status == 401:
+    if status == 401:  # one answer for every refused sign-in, an agent that is not active included
         return Kind.TERMINAL
     if status is not None and (status >= 500 or 400 <= status < 500):
         return Kind.TRANSIENT
@@ -84,41 +91,87 @@ def note_retry_after(error: AuthFIError, seconds: float | None) -> None:
 
 
 class AttestHold:
-    """The refusal an instance holds, and until when. Callers serialise access; the clock is theirs."""
+    """The refusal an agent's credentials hold, and until when. Safe to share between threads; the clock is theirs."""
 
     def __init__(self, policy: AttestBackoff) -> None:
         self.policy = policy
         self._failures = 0
         self._until = 0.0
         self._error: AuthFIError | None = None
+        self._asking = False
+        self._lock = threading.Lock()
 
     def check(self, mono: float, wall: float) -> None:
-        """Raise the held refusal while the wait lasts; return when an attempt is allowed."""
-        error = self._error
-        if error is None or mono >= self._until:
-            return
-        remaining = self._until - mono
+        """Raise the held refusal while the wait lasts; return when an attempt is allowed.
+
+        After a refusal one caller is let through, and the others hold until its answer, ``unavailable_max`` at most.
+        """
+        with self._lock:
+            error = self._error
+            if error is None:
+                return
+            if mono >= self._until:
+                self._until = mono + self.policy.unavailable_max
+                self._asking = True
+                return
+            remaining = self._until - mono
         raise held_copy(error, remaining, wall + remaining)
 
-    def failed(self, error: AuthFIError, mono: float, *, observing: bool = False) -> None:
-        """Start or extend the wait after ``error``; an error nothing answered, or one already held, changes nothing."""
-        kind = classify(error, observing=observing)
-        if kind is None or error.__dict__.get("held"):
+    def failed(self, error: AuthFIError, mono: float) -> None:
+        """Start or extend the wait after ``error``. An error already held changes nothing.
+
+        An error nothing answered starts no wait. When it ends the one attempt let through after a refusal, the next
+        attempt waits ``base``.
+        """
+        if error.__dict__.get("held"):
             return
-        self._failures += 1
-        cap = self.policy.max if kind is Kind.TERMINAL else self.policy.unavailable_max
-        wait = self.policy.delay(self._failures, cap)
-        advised = error.__dict__.get(_RETRY_AFTER_KEY)
-        if kind is Kind.RATE_LIMITED and isinstance(advised, int | float):
-            wait = min(float(advised), self.policy.max)
-        self._until = mono + wait
-        self._error = error
+        kind = classify(error)
+        with self._lock:
+            asked, self._asking = self._asking, False
+            if kind is None:
+                if asked:
+                    self._until = mono + self.policy.delay(1, self.policy.base)
+                return
+            if self._error is not None and not asked and mono < self._until:
+                return  # sent before another caller's refusal, which already started the wait
+            self._failures += 1
+            cap = self.policy.unavailable_max if kind is Kind.TRANSIENT else self.policy.max
+            wait = self.policy.delay(self._failures, cap)
+            advised = error.__dict__.get(_RETRY_AFTER_KEY)
+            if kind is Kind.RATE_LIMITED and isinstance(advised, int | float):
+                wait = max(wait, min(float(advised), self.policy.max))
+            self._until = mono + wait
+            self._error = error
 
     def succeeded(self) -> None:
         """Forget every failure."""
-        self._failures = 0
-        self._until = 0.0
-        self._error = None
+        with self._lock:
+            self._failures = 0
+            self._until = 0.0
+            self._error = None
+            self._asking = False
+
+
+_holds: dict[Hashable, AttestHold] = {}
+_holds_lock = threading.Lock()
+
+
+def shared_hold(who: Hashable, policy: AttestBackoff) -> AttestHold:
+    """This process's hold for ``who`` (the agent, its evidence and its configuration) under ``policy``."""
+    key = (who, policy)
+    with _holds_lock:
+        hold = _holds.get(key)
+        if hold is None:
+            while len(_holds) >= _MAX_HOLDS:
+                del _holds[next(iter(_holds))]
+            hold = _holds[key] = AttestHold(policy)
+        return hold
+
+
+def forget_holds() -> None:
+    """Forget every wait of this process, for tests."""
+    with _holds_lock:
+        _holds.clear()
 
 
 def held_copy(error: AuthFIError, remaining: float, next_at: float) -> AuthFIError:
