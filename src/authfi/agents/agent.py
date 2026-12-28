@@ -68,6 +68,7 @@ from authfi._protocol.agent import (
 from authfi._protocol.discovery import ServerMetadata, ttl_from_headers
 from authfi._protocol.http import DOCUMENT_LIMIT, Flow, HttpRequest, HttpResponse, Retry
 from authfi._protocol.ids import link_step_owner
+from authfi._protocol.instance_backoff import token_still_serves
 from authfi._protocol.oauth import ClientAuth, TokenResponse, client_credentials_request, parse_token_response
 from authfi.agents._legacy import LegacyAgentMixin, is_legacy_agent, legacy_agent_arguments
 from authfi.agents.keys import Signer, client_assertion
@@ -932,7 +933,17 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
 
     def _own(self, resource: str | None, force: bool) -> _Minted:
         chosen = self._resource(resource)
-        return self._tokens.get(chosen or "", lambda: self._mint(chosen), refresh=force)
+        return self._current(chosen, force)
+
+    def _current(self, chosen: str | None, force: bool = False) -> _Minted:
+        """The token for ``chosen``; one not yet expired while the platform cannot answer, but not after a refusal."""
+        try:
+            return self._tokens.get(chosen or "", lambda: self._mint(chosen), refresh=force)
+        except AuthFIError as error:
+            kept = None if force else self._tokens.last(chosen or "")
+            if kept is None or not token_still_serves(error) or self._clock.time() >= kept.expires_at:
+                raise
+            return kept
 
     def _send_own(self, method: str, url: str, build: Callable[[Mapping[str, str]], HttpRequest]) -> HttpResponse:
         """Call AuthFI's own endpoint with the token minted for AuthFI, proving it when it is bound.
@@ -940,7 +951,7 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
         A bound token sent as Bearer is refused, and so is one proved without the nonce the server asks for: that
         refusal gets the one retry.
         """
-        minted = self._tokens.get("", lambda: self._mint(None))
+        minted = self._current(None)
         response = self._send(build(self._bearing(minted, method, url, self._project_ref.authfi_origins)))
         if minted.key is not None and _dpop.learn_nonce(
             url, response.status, response.header("WWW-Authenticate"), response.header("DPoP-Nonce")
@@ -950,7 +961,7 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
 
     def _authfi_bearer(self) -> str:
         """The token for AuthFI's own endpoints: minted for AuthFI, whatever the default resource is."""
-        return self._tokens.get("", lambda: self._mint(None)).access_token.reveal()
+        return self._current(None).access_token.reveal()
 
     @overload
     def token(self, *, resource: str | None = None, force: bool = False) -> str: ...
@@ -1505,11 +1516,21 @@ class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
 
     async def _own(self, resource: str | None, force: bool) -> _Minted:
         chosen = self._resource(resource)
-        return await self._tokens.get(chosen or "", lambda: self._mint(chosen), refresh=force)
+        return await self._current(chosen, force)
+
+    async def _current(self, chosen: str | None, force: bool = False) -> _Minted:
+        """The token for ``chosen``; one not yet expired while the platform cannot answer, but not after a refusal."""
+        try:
+            return await self._tokens.get(chosen or "", lambda: self._mint(chosen), refresh=force)
+        except AuthFIError as error:
+            kept = None if force else self._tokens.last(chosen or "")
+            if kept is None or not token_still_serves(error) or self._clock.time() >= kept.expires_at:
+                raise
+            return kept
 
     async def _send_own(self, method: str, url: str, build: Callable[[Mapping[str, str]], HttpRequest]) -> HttpResponse:
         """See :meth:`AgentAuth._send_own`."""
-        minted = await self._tokens.get("", lambda: self._mint(None))
+        minted = await self._current(None)
         response = await self._send(build(self._bearing(minted, method, url, self._project_ref.authfi_origins)))
         if minted.key is not None and _dpop.learn_nonce(
             url, response.status, response.header("WWW-Authenticate"), response.header("DPoP-Nonce")
@@ -1519,7 +1540,7 @@ class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
 
     async def _authfi_bearer(self) -> str:
         """See :meth:`AgentAuth._authfi_bearer`."""
-        return (await self._tokens.get("", lambda: self._mint(None))).access_token.reveal()
+        return (await self._current(None)).access_token.reveal()
 
     async def token(self, *, resource: str | None = None, force: bool = False) -> str:
         """See :meth:`AgentAuth.token`."""

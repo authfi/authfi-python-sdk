@@ -8,6 +8,7 @@ import pytest
 
 from authfi import AsyncAuthFI, AuthFI
 from authfi._log import reset_warn_once
+from authfi._protocol.instance_backoff import forget_holds
 from tests.support import FakeClock, Platform
 
 
@@ -16,6 +17,12 @@ def _fresh_warnings() -> Iterator[None]:
     reset_warn_once()
     yield
     reset_warn_once()
+
+
+@pytest.fixture(autouse=True)
+def _no_held_refusal() -> None:
+    """A refusal is held for the whole process: no test starts inside another's wait."""
+    forget_holds()
 
 
 @pytest.fixture(autouse=True)

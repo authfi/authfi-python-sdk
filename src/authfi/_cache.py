@@ -51,6 +51,10 @@ class _Store(Generic[V]):
         while len(self.values) > self.max_entries:
             self.values.popitem(last=False)
 
+    def last(self, key: str) -> V | None:
+        entry = self.values.get(key)
+        return entry[0] if entry is not None else None
+
     def fetched_at(self, key: str) -> float | None:
         entry = self.values.get(key)
         return entry[2] if entry is not None else None
@@ -98,6 +102,11 @@ class SyncCache(Generic[V]):
         future.set_result(value)
         return value
 
+    def last(self, key: str) -> V | None:
+        """The last value kept for ``key``, also past its lifetime, or ``None``."""
+        with self._lock:
+            return self._store.last(key)
+
     def fetched_at(self, key: str) -> float | None:
         """When ``key`` was last fetched (monotonic), or ``None``."""
         with self._lock:
@@ -141,6 +150,10 @@ class AsyncCache(Generic[V]):
             return value
         finally:
             self._inflight.pop(key, None)
+
+    def last(self, key: str) -> V | None:
+        """See :meth:`SyncCache.last`."""
+        return self._store.last(key)
 
     def fetched_at(self, key: str) -> float | None:
         """When ``key`` was last fetched (monotonic), or ``None``."""

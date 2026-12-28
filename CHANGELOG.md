@@ -9,6 +9,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 - `agent.exchange(...)` renews the agent's own token and asks once more when it is refused with `invalid_grant`,
   so an agent released after a Stop gets a new token on its next exchange.
+- An instance refused at sign-in waits longer each time, up to 5 minutes, also after a 401 and a 429. A longer
+  `Retry-After` is followed, up to the same limit. The wait is shared by every credential the process makes for the same
+  agent, so connecting again keeps it, and any new attestation clears it.
+- While AuthFI cannot be reached, or answers that it cannot decide, or the agent's service-account token has not rotated
+  yet, an agent uses the token it holds until it expires.
+- `authfi.otel.register(...)` keeps one exporter for an agent that connects again: the newer credential takes the
+  older one's place.
 
 ### Added
 

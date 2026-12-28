@@ -34,7 +34,7 @@ from authfi._protocol.ids import inject_traceparent, request_id, trace_id_of
 from authfi._protocol.retry import Failure, RetryPolicy
 from authfi._protocol.urls import is_loopback, origin_of
 from authfi._version import __version__
-from authfi.errors import ConfigurationError, TransportError
+from authfi.errors import AuthFIError, ConfigurationError, TransportError
 
 __all__ = ["DEFAULT_TIMEOUT", "AsyncTransport", "SyncTransport", "Timeout", "user_agent"]
 
@@ -370,8 +370,13 @@ class SyncTransport(_Base):
                 if isinstance(effect, Sleep):
                     self.clock.sleep(effect.seconds)
                     effect = flow.send(None)
+                    continue
+                try:
+                    response = self.send(effect)
+                except AuthFIError as error:
+                    effect = flow.throw(error)  # the flow learns why it ends
                 else:
-                    effect = flow.send(self.send(effect))
+                    effect = flow.send(response)
         except StopIteration as done:
             result: T = done.value
             return result
@@ -504,8 +509,13 @@ class AsyncTransport(_Base):
                 if isinstance(effect, Sleep):
                     await self.clock.asleep(effect.seconds)
                     effect = flow.send(None)
+                    continue
+                try:
+                    response = await self.send(effect)
+                except AuthFIError as error:
+                    effect = flow.throw(error)  # the flow learns why it ends
                 else:
-                    effect = flow.send(await self.send(effect))
+                    effect = flow.send(response)
         except StopIteration as done:
             result: T = done.value
             return result

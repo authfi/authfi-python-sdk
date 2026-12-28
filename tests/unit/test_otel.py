@@ -345,6 +345,33 @@ def test_register_adds_the_exporter_to_the_given_provider_once(platform: Platfor
         provider.shutdown()
 
 
+def test_connecting_again_keeps_one_exporter_and_sends_as_the_new_credential(
+    platform: Platform, collector: Collector, clock: FakeClock
+) -> None:
+    provider = TracerProvider()
+    for number in range(3):
+        with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
+            m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")
+            m2m.start_run(f"run-{number}")
+            authfi_otel.register(m2m, tracer_provider=provider)
+            assert len(provider._active_span_processor._span_processors) == 4
+            one_span(provider)
+            provider.force_flush()
+    provider.shutdown()
+    runs = [kv.value.string_value for s in collector.spans() for kv in s.attributes if kv.key == "authfi.run_id"]
+    assert runs == ["run-0", "run-1", "run-2"]
+
+
+def test_register_keeps_another_client_apart(platform: Platform, clock: FakeClock) -> None:
+    with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
+        provider = TracerProvider()
+        for name in ("app", "other"):
+            m2m = af.client_credentials(name, Secret("s"), resource=platform.issuer + "/gateway/mcp")
+            authfi_otel.register(m2m, tracer_provider=provider)
+        assert len(provider._active_span_processor._span_processors) == 8
+        provider.shutdown()
+
+
 def test_register_sends_a_spans_to_authfi(platform: Platform, collector: Collector, clock: FakeClock) -> None:
     with AuthFI(platform.issuer, http_client=platform.client(), clock=clock) as af:
         m2m = af.client_credentials("app", Secret("s"), resource=platform.issuer + "/gateway/mcp")

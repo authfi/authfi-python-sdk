@@ -11,6 +11,7 @@ Class                 Retried on
                       ``Idempotency-Key`` is in this class whatever it was built as
 ``NEVER_AFTER_SEND``  only a failure that provably never sent the request (refused connection,
                       connect timeout, no pooled connection); 429, and 503 with ``Retry-After``
+``ONLY_IF_UNSENT``    only a failure that provably never sent the request
 ====================  ===========================================================================
 """
 
@@ -87,6 +88,8 @@ class RetryPolicy:
         if self.retry_class(request) is Retry.SAFE:
             if status not in _RETRY_STATUS_SAFE:
                 return None
-        elif not (status == 429 or (status == 503 and retry_after is not None)):
+        elif self.retry_class(request) is Retry.ONLY_IF_UNSENT or not (
+            status == 429 or (status == 503 and retry_after is not None)
+        ):
             return None
         return retry_after if retry_after is not None else self.backoff(attempt)

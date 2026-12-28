@@ -104,6 +104,7 @@ def connect(
 
     ``attest_backoff`` sets the wait between attestation attempts after a failure (see
     :class:`~authfi.instance.AttestBackoff`); the defaults hold a refusal for 5 s, doubling to 300 s.
+    Every credential this process makes for the same agent shares the wait, so connecting again does not shorten it.
 
     The result carries ``langchain()``, ``langgraph()``, ``openai_agents()``, ``claude_agent()`` and
     ``adk()``, and ``.project`` to close when you are done. The frameworks that run on asyncio need

@@ -187,14 +187,17 @@ def parse_challenge(response: HttpResponse) -> str:
 
 
 def attest_request(api_origin: str, body: Mapping[str, Any]) -> HttpRequest:
-    """``POST .../attest``. Never sent again once it may have arrived: the evidence works once."""
+    """``POST .../attest``. Never sent again here once it may have arrived.
+
+    The evidence works once, and after a refusal, a 429 included, the instance holds before it asks again.
+    """
     return HttpRequest(
         "POST",
         api_origin + ATTEST_PATH,
         what="the instance attestation",
         headers={"Accept": "application/json"},
         json_body=dict(body),
-        retry=Retry.NEVER_AFTER_SEND,
+        retry=Retry.ONLY_IF_UNSENT,
     )
 
 
