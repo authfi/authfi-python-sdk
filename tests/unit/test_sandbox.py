@@ -193,6 +193,26 @@ def test_leaving_while_the_credential_is_waited_for_sends_nothing(
     assert (waits, door.sent) == (1, [])
 
 
+async def test_wrong_arguments_ask_for_no_credential(
+    agent: AgentAuth, platform: AgentPlatform, key: AgentKey, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+
+    def ask(method: str, url: str) -> dict[str, str]:
+        asked.append(url)
+        return {}
+
+    monkeypatch.setattr(agent.sandbox._gateway.source, "headers", ask)
+    with pytest.raises(ConfigurationError):
+        agent.sandbox.run("", TASK)
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as aaf:
+        sandbox = aaf.agent(AGENT, key).sandbox
+        monkeypatch.setattr(sandbox._gateway.source, "headers", ask)
+        with pytest.raises(ConfigurationError):
+            await sandbox.run("", TASK)
+    assert asked == []
+
+
 async def test_a_cancel_while_the_credential_waits_for_a_person_ends_at_once(
     platform: AgentPlatform, key: AgentKey, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

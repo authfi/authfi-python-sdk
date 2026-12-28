@@ -83,6 +83,7 @@ class Sandbox:
 
         Leaving early otherwise (``timeout``, another error, an interrupt) asks for the task to be stopped. Raises
         :class:`~authfi.APIError` with the code of a refusal and :class:`~authfi.WaitTimeout` after ``timeout`` seconds.
+        ``timeout`` counts from the start of the task, not while the credential waits for a person.
         """
         key = task_key(idempotency_key, approval_id)
 
@@ -99,6 +100,15 @@ class Sandbox:
                 idempotency_key=key,
             )
 
+        start_arguments(
+            image,
+            task,
+            max_seconds=max_seconds,
+            cpu_millis=cpu_millis,
+            memory_mib=memory_mib,
+            cluster_id=cluster_id,
+            namespace=namespace,
+        )
         # The credential first: it may wait for a person, and leaving before anything was sent leaves no task to stop.
         self._gateway.source.headers("POST", self._gateway.mcp_url)
         try:
@@ -216,6 +226,15 @@ class AsyncSandbox:
                 idempotency_key=key,
             )
 
+        start_arguments(
+            image,
+            task,
+            max_seconds=max_seconds,
+            cpu_millis=cpu_millis,
+            memory_mib=memory_mib,
+            cluster_id=cluster_id,
+            namespace=namespace,
+        )
         # The credential first: it may wait for a person, and leaving before anything was sent leaves no task to stop.
         await self._gateway.source.headers("POST", self._gateway.mcp_url)
         try:
