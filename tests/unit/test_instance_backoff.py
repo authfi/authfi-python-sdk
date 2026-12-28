@@ -12,7 +12,8 @@ import pytest
 
 import authfi
 from authfi import ConfigurationError
-from authfi._protocol.instance_backoff import AttestHold
+from authfi._protocol import instance_backoff
+from authfi._protocol.instance_backoff import AttestHold, shared_hold
 from authfi.errors import APIError, TransportError
 from authfi.instance import AsyncInstanceAuth, AttestBackoff, InstanceAuth
 from tests.agent_platform import AGENT
@@ -457,6 +458,26 @@ def test_an_attempt_that_ends_before_it_sends_holds_nobody() -> None:
     hold.release(ticket, 6.0)  # an attempt that is over says nothing about a later one
     with pytest.raises(APIError):
         hold.check(14.9, 0.0)
+
+
+def test_an_answer_that_comes_after_another_callers_refusal_does_not_change_the_wait() -> None:
+    refusal = APIError("unauthorized", "refused", status=401)
+    hold = AttestHold(NO_JITTER)
+    first, second = hold.check(0.0, 0.0), hold.check(0.0, 0.0)  # both sent before anything was refused
+    hold.failed(refusal, 0.0, first)
+    hold.failed(refusal, 1.0, second)
+    with pytest.raises(APIError) as held:
+        hold.check(4.9, 0.0)
+    hold.failed(held.value, 5.0)  # a held refusal is no new answer
+    assert hold.check(5.0, 0.0) != 0
+
+
+def test_the_waits_a_process_keeps_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(instance_backoff, "_MAX_HOLDS", 2)
+    oldest, kept = shared_hold("a", NO_JITTER), shared_hold("b", NO_JITTER)
+    shared_hold("c", NO_JITTER)
+    assert shared_hold("b", NO_JITTER) is kept
+    assert shared_hold("a", NO_JITTER) is not oldest
 
 
 def test_the_held_refusal_keeps_no_traceback(platform: InstancePlatform, token_file: Path) -> None:
