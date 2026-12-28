@@ -28,3 +28,26 @@ while "__interrupt__" in state:                       # a call a person must app
   as its own.
 
 More: [docs/frameworks.md](../frameworks.md#langgraph).
+
+## Run under a task
+
+An autonomous agent that runs with no person asks its approval group before it acts. Make a task template in
+AuthFI whose approver is a group and whose agents include yours, then name it where the program runs:
+
+```bash
+export AUTHFI_TASK=support.answer
+```
+
+The code above does not change. Know these two things before you turn it on:
+
+- **One task per run.** The first model or tool call asks for the task. Every later call of that run is held to it.
+- **One group member's yes for each running copy.** Each copy asks for its own task and waits until a member of the
+  group approves. A restart asks again.
+- **At most 3 requests wait at once** for one agent, and 10 in an hour. So with more than 3 copies they start one
+  after another: a copy over the limit waits and tries again by itself.
+- **A refusal is final for that run.** If a member says no, the request runs out, or the answer to the request is
+  lost, the program gets the error and does not ask again until it is restarted.
+- **Only the framework helpers work under the task.** `AUTHFI_TASK` needs the asyncio credential from
+  `authfi.connect_async()`; an agent with a key, or the blocking credential, is refused. A call you make yourself
+  with `agent.gateway()` is not held to the task.
+

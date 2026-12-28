@@ -14,6 +14,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 - `agent.sandbox.run(image, task)` runs one task in a sandbox of its own, in your cluster, within the limits set for the agent.
   With an `idempotency_key` the same call returns the same task; `task.lost` says that its pod went away.
+- `AUTHFI_TASK=<template>` makes an autonomous agent's run through a framework helper work under a
+  task of that template: the first call asks the template's approval group and waits, and every model and tool call
+  is then held to the task. One task per run, and one group member's yes for each running copy.
+- The `langgraph` extra installs `langchain-anthropic`, which `LangGraphIntegration.chat_model` needs.
 - An agent on a cloud runtime signs in with its cloud identity: an AWS IAM role (the `aws` extra)
   or a Google service account's ID token, found by `authfi.connect()` when there is no device key and no
   service-account token. `AUTHFI_EVIDENCE` chooses one.

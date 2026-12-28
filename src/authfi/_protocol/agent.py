@@ -348,19 +348,7 @@ def task_request(
     holds no key it can sign an assertion with: its actor is its own access token (``actor_token_type`` the
     access-token type), bound to the key that signs the request's proof, which then holds the task.
     """
-    if not _given(template):
-        raise ConfigurationError("template is required: it is the task's name, such as support.refund")
-    if params is not None and not isinstance(cast(object, params), Mapping):
-        raise ConfigurationError("params is a mapping of the template's parameters")
-    detail: dict[str, Any] = {"type": TASK_DETAIL_TYPE, "template": template.strip(), "params": dict(params or {})}
-    if ttl_seconds is not None:
-        if not 0 < ttl_seconds <= _MAX_TASK_SECONDS:
-            raise ConfigurationError("ttl_seconds must be from 1 second to 30 days")
-        detail["ttl_seconds"] = int(ttl_seconds)
-    try:
-        details = json.dumps([detail], separators=(",", ":"), allow_nan=False)
-    except (TypeError, ValueError) as exc:
-        raise ConfigurationError("params must be JSON: strings, numbers, booleans, lists and mappings") from exc
+    details = _task_ask(template, params, ttl_seconds)
     form = {
         "grant_type": TOKEN_EXCHANGE_GRANT,
         "subject_token": subject_token,
@@ -374,6 +362,54 @@ def task_request(
         token_request(token_endpoint, form, None, retry=Retry.NEVER_AFTER_SEND, dpop=dpop),
         per_attempt=lambda: Attempt(form={"actor_token": actor_assertion(token_endpoint)}),
     )
+
+
+def _task_ask(template: str, params: Mapping[str, Any] | None, ttl_seconds: int | None) -> str:
+    """The ``authorization_details`` that name the task asked for."""
+    if not _given(template):
+        raise ConfigurationError("template is required: it is the task's name, such as support.refund")
+    if params is not None and not isinstance(cast(object, params), Mapping):
+        raise ConfigurationError("params is a mapping of the template's parameters")
+    detail: dict[str, Any] = {"type": TASK_DETAIL_TYPE, "template": template.strip(), "params": dict(params or {})}
+    if ttl_seconds is not None:
+        if not 0 < ttl_seconds <= _MAX_TASK_SECONDS:
+            raise ConfigurationError("ttl_seconds must be from 1 second to 30 days")
+        detail["ttl_seconds"] = int(ttl_seconds)
+    try:
+        details = json.dumps([detail], separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError("params must be JSON: strings, numbers, booleans, lists and mappings") from exc
+    return details
+
+
+def group_task_request(
+    endpoint: str, client_id: str, present: Presenter, template: str, params: Mapping[str, Any] | None = None
+) -> HttpRequest:
+    """An autonomous instance asks its approval group for a task (CIBA with ``authorization_details``, no person).
+
+    ``present`` makes the headers of the instance token, whose key then holds the task. Never retried after send.
+    """
+    form = {"authorization_details": _task_ask(template, params, None)}
+    return HttpRequest(
+        "POST",
+        endpoint,
+        what="the CIBA endpoint",
+        headers={"Accept": "application/json"},
+        form=form,
+        retry=Retry.NEVER_AFTER_SEND,
+        per_attempt=lambda: Attempt(form={"client_id": client_id}, headers=present("POST", endpoint)),
+    )
+
+
+def parse_group_task_start(response: HttpResponse) -> TaskPending:
+    """The wait for a group member's approval, or the refusal."""
+    if response.status != 200:
+        raise oauth_error(response, "the CIBA endpoint", grant=CIBA_GRANT)
+    start = parse_ciba_start(response)
+    mandate_id = (response.json_object() or {}).get("authfi_mandate_id")
+    if not isinstance(mandate_id, str) or not mandate_id:
+        raise OAuthError("invalid_response", "the CIBA endpoint answered a task without its id", response.status)
+    return TaskPending(start.auth_req_id, mandate_id, start.interval, start.approval_url)
 
 
 #: The ``subject_token_type`` of a root presented for renewal: the task's own chain.
