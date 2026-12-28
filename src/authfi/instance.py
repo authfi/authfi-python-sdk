@@ -63,7 +63,7 @@ from authfi._protocol.instance import (
     parse_challenge,
     pop_claims,
 )
-from authfi._protocol.instance_backoff import AttestBackoff, note_retry_after, shared_hold
+from authfi._protocol.instance_backoff import AttestBackoff, evidence_used, note_retry_after, shared_hold
 from authfi._protocol.oauth import ACCESS_TOKEN_TYPE, ClientAuth, b64url, parse_token_response
 from authfi._protocol.retry import parse_retry_after
 from authfi._protocol.urls import origin_of
@@ -269,7 +269,7 @@ class _Core:
     def _google_token(self) -> str:
         token, self._fetched = self._fetched or _cloud.google_id_token(origin_of(self.issuer)), None
         if token == self._last_evidence:
-            raise ConfigurationError(
+            raise evidence_used(
                 "Google's metadata server answered the same ID token as the last sign-in, and it works once. It "
                 "gives a new one when this one nears its expiry."
             )
@@ -295,7 +295,7 @@ class _Core:
             raise ConfigurationError(f"the evidence file {self.evidence.path} is empty")
         self._check_k8s(token)
         if token == self._last_evidence:
-            raise ConfigurationError(
+            raise evidence_used(
                 f"the service-account token in {self.evidence.path} has not rotated since it was used, and it "
                 "works once. Project it with expirationSeconds: 600 so the kubelet renews it every 8 minutes."
             )

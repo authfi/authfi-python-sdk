@@ -68,6 +68,7 @@ from authfi._protocol.agent import (
 from authfi._protocol.discovery import ServerMetadata, ttl_from_headers
 from authfi._protocol.http import DOCUMENT_LIMIT, Flow, HttpRequest, HttpResponse, Retry
 from authfi._protocol.ids import link_step_owner
+from authfi._protocol.instance_backoff import token_still_serves
 from authfi._protocol.oauth import ClientAuth, TokenResponse, client_credentials_request, parse_token_response
 from authfi.agents._legacy import LegacyAgentMixin, is_legacy_agent, legacy_agent_arguments
 from authfi.agents.keys import Signer, client_assertion
@@ -81,7 +82,6 @@ from authfi.errors import (
     KeyMoveRefused,
     NotSupportedError,
     OAuthError,
-    TransportError,
     WaitTimeout,
 )
 from authfi.gateway import AsyncCloudAccess, AsyncGateway, CloudAccess, Gateway
@@ -213,11 +213,6 @@ def _check_agent_grant(metadata: ServerMetadata, signer: Signer) -> None:
     algs = metadata.token_endpoint_auth_signing_alg_values_supported
     if algs and signer.alg not in algs:
         raise NotSupportedError(signer.alg, f"This AuthFI project does not accept {signer.alg} assertions.")
-
-
-def _could_not_answer(error: AuthFIError) -> bool:
-    """Whether the platform could not be reached or could not decide, which refuses nobody."""
-    return isinstance(error, TransportError) if error.status is None else error.status >= 500
 
 
 def _ciba_endpoint(metadata: ServerMetadata) -> str:
@@ -946,7 +941,7 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
             return self._tokens.get(chosen or "", lambda: self._mint(chosen), refresh=force)
         except AuthFIError as error:
             kept = None if force else self._tokens.last(chosen or "")
-            if kept is None or not _could_not_answer(error) or self._clock.time() >= kept.expires_at:
+            if kept is None or not token_still_serves(error) or self._clock.time() >= kept.expires_at:
                 raise
             return kept
 
@@ -1529,7 +1524,7 @@ class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
             return await self._tokens.get(chosen or "", lambda: self._mint(chosen), refresh=force)
         except AuthFIError as error:
             kept = None if force else self._tokens.last(chosen or "")
-            if kept is None or not _could_not_answer(error) or self._clock.time() >= kept.expires_at:
+            if kept is None or not token_still_serves(error) or self._clock.time() >= kept.expires_at:
                 raise
             return kept
 

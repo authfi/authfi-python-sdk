@@ -517,6 +517,33 @@ async def test_an_asyncio_credential_serves_a_valid_token_while_the_platform_can
     await agent.project.aclose()
 
 
+@pytest.mark.parametrize(("status", "served"), [(503, True), (401, False)])
+def test_evidence_that_is_not_rotated_yet_hides_a_valid_token_only_after_a_refusal(
+    platform: InstancePlatform, token_file: Path, status: int, served: bool
+) -> None:
+    clock = FakeClock()
+    agent = connect(platform, token_file, clock)
+    token = agent.token()
+    last_minute(platform, clock)
+    platform.attest_answer = refuse("no", status)
+    rotate(platform, token_file)
+    if served:
+        assert agent.token() == token
+    else:
+        call_many(agent, 1)
+    clock.advance(6)  # the wait is over and the file still holds the token that attempt used
+    if served:
+        assert agent.token() == token
+    else:
+        with pytest.raises(ConfigurationError, match="has not rotated"):
+            agent.token()
+    assert len(platform.attests) == 2
+    clock.advance(30)
+    with pytest.raises(ConfigurationError, match="has not rotated"):
+        agent.token()
+    agent.project.close()
+
+
 def test_an_observing_instance_refused_with_the_opaque_401_is_held(
     platform: InstancePlatform, token_file: Path, tmp_path: Path
 ) -> None:

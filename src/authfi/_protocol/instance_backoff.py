@@ -21,11 +21,22 @@ from enum import Enum
 from authfi._protocol.instance import OBSERVE_ONLY_CODES
 from authfi.errors import AuthFIError, ConfigurationError, TransportError
 
-__all__ = ["AttestBackoff", "AttestHold", "Kind", "classify", "forget_holds", "note_retry_after", "shared_hold"]
+__all__ = [
+    "AttestBackoff",
+    "AttestHold",
+    "Kind",
+    "classify",
+    "evidence_used",
+    "forget_holds",
+    "note_retry_after",
+    "shared_hold",
+    "token_still_serves",
+]
 
 #: The refusal codes that stay until a person approves a configuration.
 TERMINAL_CODES = frozenset({"config_not_approved", *OBSERVE_ONLY_CODES})
 _RETRY_AFTER_KEY = "_retry_after"
+_EVIDENCE_USED_KEY = "_evidence_used"
 _MAX_DOUBLINGS = 30
 #: How many agents' waits a process keeps; the oldest goes first.
 _MAX_HOLDS = 1024
@@ -90,6 +101,20 @@ def note_retry_after(error: AuthFIError, seconds: float | None) -> None:
         error.__dict__[_RETRY_AFTER_KEY] = seconds
 
 
+def evidence_used(message: str) -> ConfigurationError:
+    """The error for evidence that works once, was used, and has not been replaced yet."""
+    error = ConfigurationError(message)
+    error.__dict__[_EVIDENCE_USED_KEY] = True
+    return error
+
+
+def token_still_serves(error: AuthFIError) -> bool:
+    """Whether a token not yet expired serves after ``error``: the platform could not answer, which refuses nobody."""
+    if error.__dict__.get(_EVIDENCE_USED_KEY):
+        return True
+    return isinstance(error, TransportError) if error.status is None else error.status >= 500
+
+
 class AttestHold:
     """The refusal an agent's credentials hold, and until when. Safe to share between threads; the clock is theirs."""
 
@@ -128,6 +153,8 @@ class AttestHold:
             return
         kind = classify(error)
         with self._lock:
+            if self._error is not None and not token_still_serves(self._error):
+                error.__dict__.pop(_EVIDENCE_USED_KEY, None)  # the last answer was a refusal, and it stands
             asked = ticket != 0 and ticket == self._round
             if kind is None:
                 if asked and sent:
