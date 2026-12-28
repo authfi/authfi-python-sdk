@@ -48,7 +48,7 @@ from authfi import _cloud, _dpop
 from authfi._clock import Clock, SystemClock
 from authfi._protocol.agent import Presenter, TaskPending, group_task_request, parse_group_task_start
 from authfi._protocol.discovery import ServerMetadata
-from authfi._protocol.http import Flow, HttpRequest, call
+from authfi._protocol.http import Flow, HttpRequest, HttpResponse, call
 from authfi._protocol.instance import POP_TYP as _POP_TYP
 from authfi._protocol.instance import PROOF_TYP as _PROOF_TYP
 from authfi._protocol.instance import (
@@ -344,17 +344,28 @@ class _Core:
         held = self.reusable(clock.time(), skew)
         if held is not None:
             return held
-        self.hold.check(clock.monotonic(), clock.time())
-        challenge = yield from call(challenge_request(origin))
+        ticket, sent = self.hold.check(clock.monotonic(), clock.time()), False
+        try:
+            challenge = yield from call(challenge_request(origin))
+            sent = True
+            self.attestation = yield from self._attest_once(origin, challenge, clock)
+            self.hold.succeeded()
+            return self.attestation
+        except AuthFIError as error:
+            self.hold.failed(error, clock.monotonic(), ticket, sent=sent)
+            raise
+        finally:
+            self.hold.release(ticket, clock.monotonic())
+
+    def _attest_once(self, origin: str, challenge: HttpResponse, clock: Clock) -> Flow[Attestation]:
         try:
             nonce = parse_challenge(challenge)
         except AuthFIError as error:
             note_retry_after(error, parse_retry_after(challenge.header("Retry-After"), clock.time()))
             raise
-        body = self.attest_body(nonce, clock.time())
-        response = yield from call(attest_request(origin, body))
+        response = yield from call(attest_request(origin, self.attest_body(nonce, clock.time())))
         try:
-            self.attestation = parse_attestation(
+            return parse_attestation(
                 response,
                 agent_id=self.agent_id,
                 key_thumbprint=self.key().thumbprint,
@@ -364,7 +375,6 @@ class _Core:
         except AuthFIError as error:
             note_retry_after(error, parse_retry_after(response.header("Retry-After"), clock.time()))
             raise
-        return self.attestation
 
     def present(self, now: float) -> dict[str, str]:
         """The headers that present the held attestation at the token endpoint, with a new proof of the key."""
@@ -525,7 +535,7 @@ class InstanceAuth(AgentAuth):
         return lambda audience: token
 
     def _presenter(self) -> Presenter | None:
-        minted = self._tokens.get("", lambda: self._mint(None))
+        minted = self._current(None)
         return lambda method, url: self._bearing(minted, method, url, self._project_ref.authfi_origins)
 
     def _ciba_prepare(self) -> Callable[[], Flow[Any]] | None:
@@ -550,13 +560,11 @@ class InstanceAuth(AgentAuth):
             if held is not None:
                 return held
             try:
-                attestation = self.project._transport.run(  # pyright: ignore[reportPrivateUsage]
-                    self._renewed(self.project.resolve_api_origin())
-                )
+                origin = self.project.resolve_api_origin()
             except AuthFIError as error:
                 core.hold.failed(error, self._clock.monotonic())
                 raise
-            core.hold.succeeded()
+            attestation = self.project._transport.run(self._renewed(origin))  # pyright: ignore[reportPrivateUsage]
         self._log.debug("instance %s of agent %s attested", attestation.instance_id, self.agent_id)
         return attestation
 
@@ -672,7 +680,7 @@ class AsyncInstanceAuth(AsyncAgentAuth):
         return lambda audience: token
 
     async def _presenter(self) -> Presenter | None:
-        minted = await self._tokens.get("", lambda: self._mint(None))
+        minted = await self._current(None)
         return lambda method, url: self._bearing(minted, method, url, self._project_ref.authfi_origins)
 
     async def _ciba_prepare(self) -> Callable[[], Flow[Any]] | None:
@@ -711,13 +719,12 @@ class AsyncInstanceAuth(AsyncAgentAuth):
                 if core.evidence.kind in ("aws", "gcp"):
                     await asyncio.to_thread(core.prepare)
                 origin = await self.project.resolve_api_origin()
-                attestation = await self.project._transport.run(  # pyright: ignore[reportPrivateUsage]
-                    self._renewed(origin)
-                )
             except AuthFIError as error:
                 core.hold.failed(error, self._clock.monotonic())
                 raise
-            core.hold.succeeded()
+            attestation = await self.project._transport.run(  # pyright: ignore[reportPrivateUsage]
+                self._renewed(origin)
+            )
         self._log.debug("instance %s of agent %s attested", attestation.instance_id, self.agent_id)
         return attestation
 

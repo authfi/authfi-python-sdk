@@ -98,39 +98,41 @@ class AttestHold:
         self._failures = 0
         self._until = 0.0
         self._error: AuthFIError | None = None
-        self._asking = False
+        self._round = 0  # moves with every wait given and every attempt let through after a refusal
         self._lock = threading.Lock()
 
-    def check(self, mono: float, wall: float) -> None:
-        """Raise the held refusal while the wait lasts; return when an attempt is allowed.
+    def check(self, mono: float, wall: float) -> int:
+        """Raise the held refusal while the wait lasts; return the attempt's ticket when one is allowed.
 
         After a refusal one caller is let through, and the others hold until its answer, ``unavailable_max`` at most.
+        The caller gives the ticket back to :meth:`failed`, and to :meth:`release` when the attempt is over.
         """
         with self._lock:
             error = self._error
             if error is None:
-                return
+                return 0
             if mono >= self._until:
                 self._until = mono + self.policy.unavailable_max
-                self._asking = True
-                return
+                self._round += 1
+                return self._round
             remaining = self._until - mono
         raise held_copy(error, remaining, wall + remaining)
 
-    def failed(self, error: AuthFIError, mono: float) -> None:
+    def failed(self, error: AuthFIError, mono: float, ticket: int = 0, *, sent: bool = False) -> None:
         """Start or extend the wait after ``error``. An error already held changes nothing.
 
-        An error nothing answered starts no wait. When it ends the one attempt let through after a refusal, the next
-        attempt waits ``base``.
+        A local error starts no wait. When it ends the one attempt let through after a refusal, and that attempt had
+        ``sent`` a request, the next one waits ``base``.
         """
         if error.__dict__.get("held"):
             return
         kind = classify(error)
         with self._lock:
-            asked, self._asking = self._asking, False
+            asked = ticket != 0 and ticket == self._round
             if kind is None:
-                if asked:
+                if asked and sent:
                     self._until = mono + self.policy.delay(1, self.policy.base)
+                    self._round += 1
                 return
             if self._error is not None and not asked and mono < self._until:
                 return  # sent before another caller's refusal, which already started the wait
@@ -138,10 +140,17 @@ class AttestHold:
             cap = self.policy.unavailable_max if kind is Kind.TRANSIENT else self.policy.max
             wait = self.policy.delay(self._failures, cap)
             advised = error.__dict__.get(_RETRY_AFTER_KEY)
-            if kind is Kind.RATE_LIMITED and isinstance(advised, int | float):
+            if isinstance(advised, int | float):
                 wait = max(wait, min(float(advised), self.policy.max))
             self._until = mono + wait
-            self._error = error
+            self._round += 1
+            self._error = _copy(error)  # not the error itself: its traceback keeps the credential and the request
+
+    def release(self, ticket: int, mono: float) -> None:
+        """Let another caller ask at once when the attempt of ``ticket`` ended with no answer to record."""
+        with self._lock:
+            if ticket != 0 and ticket == self._round:
+                self._until = mono
 
     def succeeded(self) -> None:
         """Forget every failure."""
@@ -149,7 +158,6 @@ class AttestHold:
             self._failures = 0
             self._until = 0.0
             self._error = None
-            self._asking = False
 
 
 _holds: dict[Hashable, AttestHold] = {}
@@ -174,10 +182,17 @@ def forget_holds() -> None:
         _holds.clear()
 
 
+def _copy(error: AuthFIError) -> AuthFIError:
+    """``error`` as the same type, without its traceback, cause and context."""
+    again = type(error).__new__(type(error))
+    again.args = error.args
+    again.__dict__.update(error.__dict__)
+    return again
+
+
 def held_copy(error: AuthFIError, remaining: float, next_at: float) -> AuthFIError:
     """``error`` again, as the same type, saying it is the held refusal and when the next attempt is allowed."""
-    again = type(error).__new__(type(error))
-    again.__dict__.update(error.__dict__)
+    again = _copy(error)
     when = datetime.fromtimestamp(next_at, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     again.args = (
         f"{error.message} [held refusal: no request was sent; the next attempt is allowed in {remaining:.0f}s, "

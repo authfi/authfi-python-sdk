@@ -12,6 +12,7 @@ import pytest
 
 import authfi
 from authfi import ConfigurationError
+from authfi._protocol.instance_backoff import AttestHold
 from authfi.errors import APIError, TransportError
 from authfi.instance import AsyncInstanceAuth, AttestBackoff, InstanceAuth
 from tests.agent_platform import AGENT
@@ -363,6 +364,157 @@ def test_a_local_error_after_a_refusal_waits_the_base_and_keeps_the_growth(
     call_many(agent, 5)
     assert len(platform.attests) == 2
     agent.project.close()
+
+
+def test_a_longer_retry_after_on_a_503_is_followed(platform: InstancePlatform, token_file: Path) -> None:
+    clock = FakeClock()
+    platform.attest_answer = refuse("temporarily_unavailable", 503, {"Retry-After": "120"})
+    agent = connect(platform, token_file, clock)
+    ask(platform, token_file, agent)
+    clock.advance(119)
+    call_many(agent, 5)
+    assert len(platform.attests) == 1
+    clock.advance(1.1)
+    ask(platform, token_file, agent)
+    assert len(platform.attests) == 2
+    agent.project.close()
+
+
+def test_an_attestation_made_while_waiting_for_a_person_clears_or_lengthens_the_wait(
+    platform: InstancePlatform, token_file: Path
+) -> None:
+    clock = FakeClock()
+    platform.attestation_lifetime = 100
+    agent = connect(platform, token_file, clock)
+    request = agent.request_user_token("priya@acme.com", binding_message="Refund")
+    other = connect(platform, token_file, clock)
+    platform.attest_answer = refuse("unauthorized", 401)
+    ask(platform, token_file, other)
+    asked = len(platform.attests)
+    clock.advance(5.1)
+    rotate(platform, token_file)
+    with pytest.raises(APIError):  # the poll finds the attestation too old, asks, and is refused
+        agent.await_user_token(request, poll_interval=50)
+    assert len(platform.attests) == asked + 1
+    clock.advance(9.9)
+    call_many(other, 3)
+    assert len(platform.attests) == asked + 1, "the refusal at the poll made the wait longer"
+    platform.attestation_lifetime = 900
+    platform.attest_answer = None
+    rotate(platform, token_file)
+    agent.await_user_token(request, poll_interval=50)
+    rotate(platform, token_file)
+    other.token()
+    agent.project.close()
+    other.project.close()
+
+
+async def test_a_cancelled_attempt_starts_no_wait_and_holds_nobody(
+    platform: InstancePlatform, token_file: Path
+) -> None:
+    import asyncio
+
+    clock = FakeClock()
+    platform.attest_answer = refuse("unauthorized", 401)
+
+    def make() -> AsyncInstanceAuth:
+        made = authfi.connect_async(
+            env_for(platform, token_file), http_client=platform.async_client(), clock=clock, attest_backoff=NO_JITTER
+        )
+        assert isinstance(made, AsyncInstanceAuth)
+        return made
+
+    first, second = make(), make()
+    with pytest.raises(APIError):
+        await first.token()
+    clock.advance(5.1)
+    rotate(platform, token_file)
+
+    def cancelled() -> httpx.Response:
+        raise asyncio.CancelledError
+
+    platform.attest_answer = cancelled
+    with pytest.raises(asyncio.CancelledError):
+        await first.token()
+    platform.attest_answer = None
+    rotate(platform, token_file)
+    await second.token()
+    await first.project.aclose()
+    await second.project.aclose()
+
+
+def test_an_attempt_that_ends_before_it_sends_holds_nobody() -> None:
+    hold = AttestHold(NO_JITTER)
+    hold.failed(APIError("unauthorized", "refused", status=401), 0.0)
+    ticket = hold.check(5.0, 0.0)
+    with pytest.raises(APIError):
+        hold.check(5.0, 0.0)
+    hold.failed(ConfigurationError("no evidence file"), 5.0, ticket)
+    hold.release(ticket, 5.0)
+    late = hold.check(5.0, 0.0)
+    assert late != ticket
+    hold.failed(APIError("unauthorized", "refused", status=401), 5.0, late)
+    hold.release(ticket, 6.0)  # an attempt that is over says nothing about a later one
+    with pytest.raises(APIError):
+        hold.check(14.9, 0.0)
+
+
+def test_the_held_refusal_keeps_no_traceback(platform: InstancePlatform, token_file: Path) -> None:
+    platform.attest_answer = refuse("unauthorized", 401)
+    agent = connect(platform, token_file, FakeClock())
+    ask(platform, token_file, agent)
+    held = agent._core.hold._error
+    assert held is not None
+    assert (held.__traceback__, held.__cause__, held.__context__) == (None, None, None)
+    agent.project.close()
+
+
+def last_minute(platform: InstancePlatform, clock: FakeClock) -> None:
+    """Step to 30 s before a token and an attestation made at the start expire."""
+    clock.advance(platform.token_lifetime - 30)
+
+
+@pytest.mark.parametrize(("status", "code", "served"), [(503, "temporarily_unavailable", True), (401, "no", False)])
+def test_a_wait_another_credential_was_given_does_not_hide_a_valid_token(
+    platform: InstancePlatform, token_file: Path, status: int, code: str, served: bool
+) -> None:
+    clock = FakeClock()
+    has, other = connect(platform, token_file, clock), connect(platform, token_file, clock)
+    token = has.token()
+    last_minute(platform, clock)
+    platform.attest_answer = refuse(code, status, {"Retry-After": "120"})
+    ask(platform, token_file, other)
+    if served:
+        assert has.token() == token
+        with pytest.raises(APIError):
+            has.token(force=True)
+    else:
+        call_many(has, 1)
+    assert len(platform.attests) == 2, "nothing was asked inside the wait"
+    clock.advance(31)
+    call_many(has, 1)
+    has.project.close()
+    other.project.close()
+
+
+async def test_an_asyncio_credential_serves_a_valid_token_while_the_platform_cannot_answer(
+    platform: InstancePlatform, token_file: Path
+) -> None:
+    clock = FakeClock()
+    agent = authfi.connect_async(
+        env_for(platform, token_file), http_client=platform.async_client(), clock=clock, attest_backoff=NO_JITTER
+    )
+    assert isinstance(agent, AsyncInstanceAuth)
+    token = await agent.token()
+    last_minute(platform, clock)
+    platform.attest_answer = refuse("temporarily_unavailable", 503)
+    rotate(platform, token_file)
+    assert await agent.token() == token
+    clock.advance(31)
+    rotate(platform, token_file)
+    with pytest.raises(APIError):
+        await agent.token()
+    await agent.project.aclose()
 
 
 def test_an_observing_instance_refused_with_the_opaque_401_is_held(
