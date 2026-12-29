@@ -19,6 +19,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `agent.sandbox.run(image, task)` runs one task in a sandbox of its own, in your cluster, within the limits set for the agent.
+  With an `idempotency_key` the same call returns the same task; `task.lost` says that its pod went away.
 - `AUTHFI_TASK=<template>` makes an autonomous agent's run through a framework helper work under a
   task of that template: the first call asks the template's approval group and waits, and every model and tool call
   is then held to the task. One task per run, and one group member's yes for each running copy.

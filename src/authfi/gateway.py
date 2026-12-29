@@ -58,9 +58,11 @@ from authfi._protocol.ids import (
 )
 from authfi._protocol.input_source import HEADER as INPUT_SOURCE_HEADER
 from authfi._protocol.input_source import UNTRUSTED, is_model_request, request_is_untrusted
+from authfi._protocol.sandbox import parse_sandbox, sandbox_request
 from authfi._transport import user_agent
 from authfi._voice import AsyncVoiceSession, VoiceSession, model_query
 from authfi.errors import ConfigurationError, GatewayTokenRefused, NotSupportedError, WaitTimeout
+from authfi.sandbox import AsyncSandbox, Sandbox
 from authfi.tokens import AsyncTokenSource, TokenSource
 
 if TYPE_CHECKING:
@@ -677,6 +679,8 @@ class Gateway(_GatewayBase):
         self._clients: dict[str, Any] = {}
         #: Short-lived cloud credentials: ``gateway.cloud.credentials(account, role)``.
         self.cloud = CloudAccess(self)
+        #: One task in a sandbox of its own: ``gateway.sandbox.run(image, task)``.
+        self.sandbox = Sandbox(self)
         project._track(self)  # pyright: ignore[reportPrivateUsage]
 
     def with_llm_source(self, source: TokenSource) -> Gateway:
@@ -834,6 +838,18 @@ class Gateway(_GatewayBase):
             return CloudCredentialOutcome("approval_required", approval_id=held)
         return CloudCredentialOutcome("issued", credential=self._redeem(credential_id))
 
+    def _sandbox(
+        self, tool: str, arguments: Mapping[str, Any], *, approval_id: str | None = None, key: str | None = None
+    ) -> tuple[Mapping[str, Any], str | None]:
+        """One call of a ``sandbox`` tool on the MCP door: its answer, or the approval it waits for."""
+        url = self.mcp_url
+        authorization, proof = _proofless(self.source.headers("POST", url))
+        request = sandbox_request(url, authorization, tool, arguments, approval_id=approval_id, key=key, dpop=proof)
+        response = self.project._transport.send(self._stepped(request))  # pyright: ignore[reportPrivateUsage]
+        if response.status == 401:
+            raise GatewayTokenRefused(url, response.header("WWW-Authenticate"), request_id=response.answer_request_id)
+        return parse_sandbox(response, tool)
+
     def _redeem(self, credential_id: str) -> CloudCredential:
         """The handle's secret, once, on the MCP door with the MCP token (the runtime's call, never a tool's)."""
         request_url = f"{self.mcp_url}/cloud/credentials/{credential_id}/secret"
@@ -877,6 +893,8 @@ class AsyncGateway(_GatewayBase):
         self._clients: dict[str, Any] = {}
         #: See :attr:`Gateway.cloud`.
         self.cloud = AsyncCloudAccess(self)
+        #: See :attr:`Gateway.sandbox`.
+        self.sandbox = AsyncSandbox(self)
         project._track(self)  # pyright: ignore[reportPrivateUsage]
 
     async def realtime_headers(self) -> dict[str, str]:
@@ -1036,6 +1054,18 @@ class AsyncGateway(_GatewayBase):
             self.project.logger.info("cloud credentials for %s wait for approval %s", role, held)
             return CloudCredentialOutcome("approval_required", approval_id=held)
         return CloudCredentialOutcome("issued", credential=await self._redeem(credential_id))
+
+    async def _sandbox(
+        self, tool: str, arguments: Mapping[str, Any], *, approval_id: str | None = None, key: str | None = None
+    ) -> tuple[Mapping[str, Any], str | None]:
+        """One call of a ``sandbox`` tool on the MCP door: its answer, or the approval it waits for."""
+        url = self.mcp_url
+        authorization, proof = _proofless(await self.source.headers("POST", url))
+        request = sandbox_request(url, authorization, tool, arguments, approval_id=approval_id, key=key, dpop=proof)
+        response = await self.project._transport.send(self._stepped(request))  # pyright: ignore[reportPrivateUsage]
+        if response.status == 401:
+            raise GatewayTokenRefused(url, response.header("WWW-Authenticate"), request_id=response.answer_request_id)
+        return parse_sandbox(response, tool)
 
     async def _redeem(self, credential_id: str) -> CloudCredential:
         """See :meth:`Gateway._redeem`."""

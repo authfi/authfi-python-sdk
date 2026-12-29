@@ -37,6 +37,7 @@ from authfi._protocol.ids import link_step_owner
 from authfi._protocol.oauth import TokenResponse
 from authfi.errors import ConfigurationError, ConsentExpired
 from authfi.gateway import AsyncCloudAccess, AsyncGateway, CloudAccess, Gateway
+from authfi.sandbox import AsyncSandbox, Sandbox
 from authfi.secret import Secret
 from authfi.tokens import AsyncTokenSource, TokenSource, check_destination
 
@@ -302,6 +303,11 @@ class Task(_TaskState, TokenSource):
         """Cloud credentials held to this task: ``task.cloud.credentials(account, role)``."""
         return self.gateway().cloud
 
+    @property
+    def sandbox(self) -> Sandbox:
+        """Sandbox tasks held to this task: ``task.sandbox.run(image, task)``."""
+        return self.gateway().sandbox
+
     def token(self, *, force: bool = False) -> str:
         """The task's root token. A reveal point: keep it brief."""
         return self._live()
@@ -338,6 +344,11 @@ class AsyncTask(_TaskState, AsyncTokenSource):
     def cloud(self) -> AsyncCloudAccess:
         """See :attr:`Task.cloud`."""
         return self.gateway().cloud
+
+    @property
+    def sandbox(self) -> AsyncSandbox:
+        """See :attr:`Task.sandbox`."""
+        return self.gateway().sandbox
 
     async def token(self, *, force: bool = False) -> str:
         """See :meth:`Task.token`."""

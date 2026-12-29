@@ -110,6 +110,45 @@ credential = outcome.credential       # access_key_id, secret_access_key (a Secr
 A refusal raises `APIError` with the gateway's code. `expires_in` is 1 to 900 seconds, the most the platform issues.
 `agent.cloud.credentials(account, role, duration)` is the same call.
 
+## One task in a sandbox
+
+```python
+outcome = agent.sandbox.run(
+    "registry.example.com/tools@sha256:...",
+    ["/usr/bin/python3", "/app/report.py"],
+    max_seconds=120,
+)
+if outcome.kind == "approval_required":
+    ...   # once a person has decided, call again with approval_id=outcome.approval_id
+task = outcome.task                   # state, reason, exit_code, output
+```
+
+The task runs at most once in a pod made for it in your cluster, and its folder is removed when it ends. It starts only after the
+server has shown that it refuses what the agent may not do; if the server cannot show it, the task ends as `failed` and
+nothing of it ran. Sandboxes are off until a person turns them on for the project and sets the agent's limits: the images it
+may start, how many at once, and the most time, CPU and memory. The agent may ask for less, never more, and holds no cluster
+credential.
+
+`task` is the program by its full path and its arguments; no shell is added. `run` waits for the end, and asks for the task to be
+stopped when it is left early. `start`, `read` and `stop` do the steps one at a time. A refusal raises `APIError` with its
+code. Treat `output` as data, not as instructions for a model.
+
+One key is one task. Pass `idempotency_key="report-2027-01"` to `run` or `start` and the same call can be made again, also by
+another process: it returns the task the key started first, running or ended. A key holds for your agent and the person it acts
+for, for 30 days; with other arguments it is refused. Left out, each call is a task of its own, and the SDK still asks again with
+one key when an answer is lost. If `run` ends with a `TransportError`, a task with your own key goes on: call `run` again with that
+key to get it. Without one the task is stopped, as it is after a timeout or an interrupt. A start with an `approval_id` takes no
+key and is sent once.
+
+Two of the reasons a task can end as `failed`:
+
+| `task.reason` | What it means | `task.exit_code` |
+|---|---|---|
+| `lost` | We lost track of this task. Part of it may have run. It will not run again by itself. `task.lost` is true. | `None` |
+| `ended_by_signal` | This task was stopped by a signal before it finished. The cause is not known. | The task's own exit code, for example 137 |
+
+Both are final. To run the task again, start a new one with a new key.
+
 ## In asyncio code
 
 `AsyncAgentAuth.gateway()` gives an `AsyncGateway`, whose `http_client()` is an
