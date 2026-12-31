@@ -4,7 +4,7 @@ All notable changes to this package. The format follows [Keep a Changelog](https
 and the project uses [Semantic Versioning](https://semver.org/).
 Before 1.0 a minor version may break, with an entry here.
 
-## [0.3.0] - 2026-12-24
+## [0.3.0] - RELEASE-DATE
 
 ### Fixed
 
