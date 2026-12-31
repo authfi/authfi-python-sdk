@@ -128,8 +128,8 @@ jobs:
       - run: uv pip install -e ".[crewai,otel]" --group test ruff mypy coverage
       - run: .venv/bin/ruff check src/authfi/crewai.py tests/unit/test_crewai.py tests/unit/test_steps_crewai.py
       - run: .venv/bin/ruff format --check src/authfi/crewai.py tests/unit/test_crewai.py tests/unit/test_steps_crewai.py
-      - run: .venv/bin/mypy --follow-imports=silent src/authfi/crewai.py tests/unit/test_crewai.py
-      - run: .venv/bin/coverage run --omit=none.py -m pytest -p no:cacheprovider tests/unit/test_crewai.py tests/unit/test_steps_crewai.py tests/unit/test_holds.py
+      - run: .venv/bin/mypy --follow-imports=silent src/authfi/crewai.py tests/unit/test_crewai.py examples/site/market_brief.py
+      - run: .venv/bin/coverage run --omit=none.py -m pytest -p no:cacheprovider tests/unit/test_crewai.py tests/unit/test_steps_crewai.py tests/unit/test_holds.py tests/unit/test_site_examples.py
       - run: .venv/bin/coverage report --include="*/authfi/crewai.py,*/authfi/_holds.py" --fail-under=85
 
   build:
