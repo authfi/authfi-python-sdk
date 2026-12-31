@@ -110,8 +110,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv venv
-      - run: uv pip install --resolution ${{ matrix.resolution }} ".[${{ matrix.adapter.extras }}]" --group test
-      - run: .venv/bin/python -m pytest -p no:cacheprovider ${{ matrix.adapter.tests }}
+      - run: uv pip install --resolution ${AF_MATRIX_RESOLUTION} ".[${AF_MATRIX_ADAPTER_EXTRAS}]" --group test
+        env:
+          AF_MATRIX_RESOLUTION: ${{ matrix.resolution }}
+          AF_MATRIX_ADAPTER_EXTRAS: ${{ matrix.adapter.extras }}
+      - run: .venv/bin/python -m pytest -p no:cacheprovider ${AF_MATRIX_ADAPTER_TESTS}
+        env:
+          AF_MATRIX_ADAPTER_TESTS: ${{ matrix.adapter.tests }}
 
   # CrewAI pins anthropic and openai below what the dev group and the other extras need, so it cannot be
   # installed with the linters: it is linted, type-checked and measured here, in its own environment.
@@ -152,6 +157,8 @@ jobs:
     runs-on: ${{ vars.SDK_RUNNER }}
     steps:
       - run: |
-          if [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = "true" ]; then
+          if [ "${AF_EXPR_E6845E}" = "true" ]; then
             echo "a required job did not pass"; exit 1
           fi
+        env:
+          AF_EXPR_E6845E: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
