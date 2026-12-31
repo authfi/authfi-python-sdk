@@ -7,7 +7,6 @@ Registers one agent, grants it the model and one tool, and removes all of it. Ne
 from __future__ import annotations
 
 import functools
-import json
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
@@ -18,13 +17,23 @@ pytest.importorskip("langgraph")
 import langsmith
 from langchain_core.messages import ToolMessage
 
-from authfi import AgentKey, AsyncAuthFI, AuthFI
+from authfi import AsyncAuthFI, AuthFI
+from authfi.instance import AsyncInstanceAuth, InstanceAuth
 from authfi.langchain import LangChainIntegration
 from authfi.langgraph import LangGraphIntegration, ask
 from tests.fake_gateway import CaptureServer
-from tests.live.console import ISSUER, RUN, Cleanups, gql, needs_console
+from tests.live.console import (
+    AGENT_ID,
+    ISSUER,
+    RUN,
+    Cleanups,
+    agent_env,
+    gql,
+    needs_agent,
+    needs_console,
+)
 
-pytestmark = [pytest.mark.live, needs_console]
+pytestmark = [pytest.mark.live, needs_console, needs_agent]
 
 MODEL = "claude-haiku-5-5"
 GRANTED = "deepwiki.read_wiki_structure"
@@ -32,27 +41,9 @@ UNGRANTED = "deepwiki__ask_wiki_question"
 
 
 @pytest.fixture(scope="module")
-def key() -> AgentKey:
-    return AgentKey.generate(kid=f"sdk-live-adapters-{RUN}")
-
-
-@pytest.fixture(scope="module")
-def agent_id(key: AgentKey) -> Iterator[str]:
+def agent_id() -> Iterator[str]:
     steps = Cleanups()
-    me = gql("{ me { id } }")["me"]["id"]
-    registered = gql(
-        "mutation($i:RegisterAgentInput!){ registerAgent(input:$i){ id } }",
-        {
-            "i": {
-                "name": f"sdk-live-adapters-{RUN}",
-                "type": "delegated",
-                "publicJwk": json.dumps(key.public_jwk()),
-                "jwkKid": key.kid,
-                "ownerUserId": me,
-            }
-        },
-    )["registerAgent"]["id"]
-    steps.add("agent", lambda: gql("mutation($id:ID!){ deleteAgent(id:$id) }", {"id": registered}))
+    registered = AGENT_ID
     subject = "agent:" + registered
 
     def revoke_tool(tool: str) -> None:
@@ -76,9 +67,9 @@ def agent_id(key: AgentKey) -> Iterator[str]:
     steps.run()
 
 
-def test_langchain_calls_the_model_and_langsmith_never_sees_the_token(agent_id: str, key: AgentKey) -> None:
+def test_langchain_calls_the_model_and_langsmith_never_sees_the_token(agent_id: str) -> None:
     with AuthFI(ISSUER) as af, CaptureServer() as capture:
-        agent = af.agent(agent_id, key)
+        agent = InstanceAuth.from_environment(af, agent_env())
         langchain = LangChainIntegration(agent)
         client = langchain.configure_tracing(api_url=capture.url, api_key="capture-only")
         langsmith.configure(enabled=True)
@@ -97,9 +88,9 @@ def test_langchain_calls_the_model_and_langsmith_never_sees_the_token(agent_id: 
 
 
 @pytest.fixture
-async def langgraph(agent_id: str, key: AgentKey) -> AsyncIterator[LangGraphIntegration]:
+async def langgraph(agent_id: str) -> AsyncIterator[LangGraphIntegration]:
     async with AsyncAuthFI(ISSUER) as af:
-        yield LangGraphIntegration(af.agent(agent_id, key))
+        yield LangGraphIntegration(AsyncInstanceAuth.from_environment(af, agent_env()))
 
 
 async def test_langgraph_runs_a_granted_tool_and_reads_a_refusal(langgraph: LangGraphIntegration) -> None:

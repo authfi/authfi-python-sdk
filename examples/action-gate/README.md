@@ -16,7 +16,7 @@ it.
 ## Run it
 
 ```bash
-pip install "authfi @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
+pip install "authfi @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"
 cp .env.example .env    # fill it in
 set -a; . ./.env; set +a
 python refund_with_gate.py 4411 120

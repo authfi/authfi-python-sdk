@@ -1,6 +1,6 @@
 """Agents and the gateway against a real project, as a probe administrator (see ``console.py``).
 
-Registers one agent with a key the SDK makes, and removes it, and the delegation it grants.
+Signs in as the agent a person prepared, and removes the delegation it grants.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ import base64
 import json
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from authfi import (
     APIError,
     AsyncAuthFI,
     AuthFI,
+    AuthFIError,
     ConsentDenied,
     NotSupportedError,
     OAuthError,
@@ -25,9 +27,20 @@ from authfi import (
     ToolRefused,
 )
 from authfi.agents import AgentAuth
-from tests.live.console import ISSUER, RUN, Cleanups, console_token, eventually, gql, needs_console
+from authfi.instance import AsyncInstanceAuth, InstanceAuth
+from tests.live.console import (
+    ISSUER,
+    RUN,
+    Cleanups,
+    agent_env,
+    console_token,
+    eventually,
+    gql,
+    needs_agent,
+    needs_console,
+)
 
-pytestmark = [pytest.mark.live, needs_console]
+pytestmark = [pytest.mark.live, needs_console, needs_agent]
 
 
 def _claims(token: str) -> dict[str, Any]:
@@ -54,29 +67,11 @@ def af() -> Iterator[AuthFI]:
 
 
 @pytest.fixture(scope="module")
-def key() -> AgentKey:
-    return AgentKey.generate(kid=f"sdk-live-{RUN}")
+def agent(af: AuthFI) -> AgentAuth:
+    return InstanceAuth.from_environment(af, agent_env())
 
 
-@pytest.fixture(scope="module")
-def agent(af: AuthFI, key: AgentKey, me: dict[str, str], cleanups: Cleanups) -> AgentAuth:
-    registered = gql(
-        "mutation($i:RegisterAgentInput!){ registerAgent(input:$i){ id } }",
-        {
-            "i": {
-                "name": f"sdk-live-{RUN}",
-                "type": "delegated",
-                "publicJwk": json.dumps(key.public_jwk()),
-                "jwkKid": key.kid,
-                "ownerUserId": me["id"],
-            }
-        },
-    )["registerAgent"]["id"]
-    cleanups.add("agent", lambda: gql("mutation($id:ID!){ deleteAgent(id:$id) }", {"id": registered}))
-    return af.agent(registered, key)
-
-
-def test_the_agent_mints_its_own_token_with_its_key(af: AuthFI, agent: AgentAuth) -> None:
+def test_the_agent_mints_its_own_token(af: AuthFI, agent: AgentAuth) -> None:
     token = agent.token()
     claims = _claims(token)
     assert claims["iss"] == ISSUER
@@ -88,11 +83,12 @@ def test_the_agent_mints_its_own_token_with_its_key(af: AuthFI, agent: AgentAuth
     print(f"  agent token ok: alg={header['alg']} aud={claims['aud']} capabilities={len(agent.capabilities())}")
 
 
-def test_a_key_the_project_never_registered_is_refused(af: AuthFI, agent: AgentAuth, key: AgentKey) -> None:
-    impostor = af.agent(agent.agent_id, AgentKey.generate(kid=key.kid))
-    with pytest.raises(OAuthError) as caught:
+def test_a_device_key_the_agent_is_not_bound_to_is_refused(af: AuthFI, tmp_path: Path) -> None:
+    other = tmp_path / "other.key"
+    AgentKey.generate().write(other)
+    impostor = InstanceAuth.from_environment(af, {**agent_env(), "AUTHFI_DEVICE_KEY_FILE": str(other)})
+    with pytest.raises(AuthFIError):
         impostor.token()
-    assert caught.value.code == "invalid_client"
 
 
 def test_the_gateway_answers_an_ungranted_call_as_a_refusal(agent: AgentAuth) -> None:
@@ -217,7 +213,7 @@ def test_the_action_gate_answers_with_a_typed_decision(agent: AgentAuth) -> None
     assert decision.decision in ("allow", "deny", "approval_required")
 
 
-async def test_the_asyncio_agent_mints_too(key: AgentKey, agent: AgentAuth) -> None:
+async def test_the_asyncio_agent_mints_too(agent: AgentAuth) -> None:
     async with AsyncAuthFI(ISSUER) as af:
-        token = await af.agent(agent.agent_id, key).token()
+        token = await AsyncInstanceAuth.from_environment(af, agent_env()).token()
     assert _claims(token)["sub"] == agent.agent_id

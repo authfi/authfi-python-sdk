@@ -52,9 +52,14 @@ jobs:
       - run: uv venv
       - name: Install the newest releases, with the extras' upper bounds lifted
         run: |
-          printf '%s\n' ${{ matrix.adapter.overrides }} > overrides.txt
-          uv pip install --override overrides.txt --resolution highest ".[${{ matrix.adapter.extras }}]" --group test
-      - run: .venv/bin/python -m pytest -p no:cacheprovider ${{ matrix.adapter.tests }}
+          printf '%s\n' ${AF_MATRIX_ADAPTER_OVERRIDES} > overrides.txt
+          uv pip install --override overrides.txt --resolution highest ".[${AF_MATRIX_ADAPTER_EXTRAS}]" --group test
+        env:
+          AF_MATRIX_ADAPTER_OVERRIDES: ${{ matrix.adapter.overrides }}
+          AF_MATRIX_ADAPTER_EXTRAS: ${{ matrix.adapter.extras }}
+      - run: .venv/bin/python -m pytest -p no:cacheprovider ${AF_MATRIX_ADAPTER_TESTS}
+        env:
+          AF_MATRIX_ADAPTER_TESTS: ${{ matrix.adapter.tests }}
 
   # Mutation testing of the verifier and the protocol rules: a mutant that survives is a rule no test
   # notices. The report is in the job summary; it does not fail the job, because some mutants (the

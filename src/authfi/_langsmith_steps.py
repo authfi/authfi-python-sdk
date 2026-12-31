@@ -258,6 +258,9 @@ def use_run_ids(client: Any) -> None:
 
         def _set_span_attributes(self, span: Any, run_info: dict[str, Any], op: Any) -> None:
             base._set_span_attributes(self, span, run_info, op)
+            # The bridge names a prompt template's run "chat"; no model is called, only text is filled in.
+            if run_info.get("run_type") == "prompt":
+                span.set_attribute("gen_ai.operation.name", "prompt")
             # Called when the run starts and again when it ends, which is after its nodes have started: a graph is
             # known to be one by then.
             graph = agent_name_of(op.id)

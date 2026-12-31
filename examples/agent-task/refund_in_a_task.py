@@ -17,13 +17,14 @@ from typing import Any
 from langgraph.checkpoint.memory import InMemorySaver
 
 from authfi import AsyncAuthFI, ConsentDenied, ConsentExpired, Secret, TaskPending
+from authfi.instance import AsyncInstanceAuth
 from authfi.langgraph import LangGraphIntegration, ask
 
 
 async def run(order: str, persons_token: str) -> int:
     """Work on ``order`` inside a task, waiting for the person to approve it if the template needs that."""
     async with AsyncAuthFI.from_env() as af:
-        agent = af.agent_from_env()
+        agent = AsyncInstanceAuth.from_environment(af)
         started = await agent.request_task(
             "support.refund", subject_token=Secret(persons_token), params={"order": order}
         )

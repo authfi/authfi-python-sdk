@@ -43,7 +43,7 @@ class TestAuthFIInit(unittest.TestCase):
     def test_defaults(self) -> None:
         auth = AuthFI(tenant="acme", api_key="sk_test")
         self.assertEqual(auth.tenant, "acme")
-        self.assertEqual(auth.api_url, "https://api.authfi.io")
+        self.assertEqual(auth.api_url, "https://acme.authfi.io")
         self.assertEqual(auth.jwks_ttl, 300)
         self.assertTrue(auth.auto_sync)
 

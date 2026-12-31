@@ -14,15 +14,15 @@ from authfi import _dpop
 @pytest.mark.parametrize("alg", ["EdDSA", "ES256"])
 def test_a_proof_is_fresh_per_attempt_and_binds_method_url_and_token(alg: str) -> None:
     key = _dpop.DPoPKey(alg)  # type: ignore[arg-type]
-    one = key.proof("post", "https://acme.authfi.io/mcp?x=1#f", now=1000.0, access_token="AT", nonce="n1")
-    two = key.proof("post", "https://acme.authfi.io/mcp?x=1#f", now=1001.0, access_token="AT")
+    one = key.proof("post", "https://acme.authfi.io/gateway/mcp?x=1#f", now=1000.0, access_token="AT", nonce="n1")
+    two = key.proof("post", "https://acme.authfi.io/gateway/mcp?x=1#f", now=1001.0, access_token="AT")
     header = jwt.get_unverified_header(one)
     assert header["typ"] == "dpop+jwt" and header["alg"] == alg
     assert "d" not in header["jwk"]
     public = jwt.PyJWK(header["jwk"], algorithm=alg)
     claims = jwt.decode(one, public.key, algorithms=[alg])
     assert claims["htm"] == "POST"
-    assert claims["htu"] == "https://acme.authfi.io/mcp"
+    assert claims["htu"] == "https://acme.authfi.io/gateway/mcp"
     assert claims["iat"] == 1000
     assert claims["nonce"] == "n1"
     expected_ath = base64.urlsafe_b64encode(hashlib.sha256(b"AT").digest()).rstrip(b"=").decode()
@@ -64,7 +64,7 @@ def test_ed25519_missing_from_the_runtime_falls_back_to_p256(monkeypatch: pytest
 
 def test_nonces_are_kept_per_origin() -> None:
     cache = _dpop.NonceCache()
-    cache.remember("https://acme.authfi.io/mcp", "n1")
+    cache.remember("https://acme.authfi.io/gateway/mcp", "n1")
     cache.remember("https://acme.authfi.io/x", None)
     assert cache.get("https://acme.authfi.io/other") == "n1"
     assert cache.get("https://other.example/") is None

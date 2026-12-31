@@ -6,13 +6,14 @@ import os
 import sys
 
 from authfi import AuthFI, GatewayTokenRefused
+from authfi.instance import InstanceAuth
 from authfi.langchain import LangChainIntegration
 
 
 def main() -> int:
     """Ask the model one question as the agent, and report a refused token plainly."""
     with AuthFI.from_env() as af:
-        langchain = LangChainIntegration(af.agent_from_env())
+        langchain = LangChainIntegration(InstanceAuth.from_environment(af))
         if os.environ.get("LANGSMITH_TRACING") == "true":
             langchain.configure_tracing()
         model = langchain.chat_model(os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5"), max_tokens=256)

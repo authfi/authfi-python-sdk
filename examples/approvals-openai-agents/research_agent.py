@@ -9,13 +9,14 @@ import sys
 from agents import Agent, Runner
 
 from authfi import AsyncAuthFI, GatewayTokenRefused
+from authfi.instance import AsyncInstanceAuth
 from authfi.openai_agents import OpenAIAgentsIntegration
 
 
 async def run(question: str) -> int:
     """Run the agent on ``question``, pausing while a call waits for approval."""
     async with AsyncAuthFI.from_env() as af:
-        openai_agents = OpenAIAgentsIntegration(af.agent_from_env())
+        openai_agents = OpenAIAgentsIntegration(AsyncInstanceAuth.from_environment(af))
         openai_agents.configure_tracing()
         config = openai_agents.run_config()
         model = openai_agents.model(os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5"))

@@ -48,7 +48,7 @@ removed at 1.0.
 | 0.1 | 0.2 |
 |---|---|
 | `AgentAuth(agent_id, key, platform_url=...)` | `AuthFI(issuer).agent(agent_id, key)`. The old form still works when `platform_url` is given, and warns. |
-| `AgentAuth.from_env()` with `AUTHFI_PLATFORM_URL`, `AUTHFI_AGENT_AUDIENCE` | `AuthFI.from_env().agent_from_env()` with `AUTHFI_ISSUER`, `AUTHFI_AGENT_RESOURCE`. The old names are read, with a warning. The key variables are unchanged. |
+| `AgentAuth.from_env()` with `AUTHFI_PLATFORM_URL`, `AUTHFI_AGENT_AUDIENCE` | `authfi.connect()` with `AUTHFI_ISSUER`, `AUTHFI_AGENT_RESOURCE`. The old names are read, with a warning. An agent signs in from where it runs: see [agents](agents.md). |
 | `agent.token(audience)`, `audience=` | `agent.token(resource=...)`; `resource=` names the API. |
 | `agent.auth_header()` | `agent.headers(method, url)`, or `httpx.Client(auth=agent.httpx_auth())` |
 | `agent.can(name)` | `name in agent.capabilities()` |

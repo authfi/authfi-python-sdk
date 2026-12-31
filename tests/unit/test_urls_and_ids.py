@@ -66,9 +66,9 @@ def test_origins() -> None:
 
 
 def test_is_under() -> None:
-    assert is_under("https://acme.authfi.io/mcp", "https://acme.authfi.io")
-    assert is_under("https://acme.authfi.io/mcp/", "https://acme.authfi.io/mcp")
-    assert not is_under("https://acme.authfi.io/mcpx", "https://acme.authfi.io/mcp")
+    assert is_under("https://acme.authfi.io/gateway/mcp", "https://acme.authfi.io")
+    assert is_under("https://acme.authfi.io/gateway/mcp/", "https://acme.authfi.io/gateway/mcp")
+    assert not is_under("https://acme.authfi.io/gateway/mcpx", "https://acme.authfi.io/gateway/mcp")
     assert not is_under("https://evil.example/mcp", "https://acme.authfi.io")
 
 

@@ -12,6 +12,7 @@ from google.genai import types
 
 from authfi import AsyncAuthFI, GatewayTokenRefused
 from authfi.adk import ADKIntegration
+from authfi.instance import AsyncInstanceAuth
 
 
 def _say(events: list[Event]) -> None:
@@ -24,7 +25,7 @@ def _say(events: list[Event]) -> None:
 async def run(question: str) -> int:
     """Run the agent on ``question``, answering each approval once the person has decided."""
     async with AsyncAuthFI.from_env() as af:
-        adk = ADKIntegration(af.agent_from_env())
+        adk = ADKIntegration(AsyncInstanceAuth.from_environment(af))
         adk.configure_tracing()
         agent = adk.agent(
             name="research",

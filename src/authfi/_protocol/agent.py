@@ -571,7 +571,7 @@ def parse_transaction_token(response: HttpResponse) -> tuple[Secret, str, int]:
         raise APIError("invalid_response", "the transaction-token endpoint answered no token", response.status)
     txn = data.get("txn")
     expires_in = data.get("expires_in")
-    return Secret(token), str(txn or ""), expires_in if isinstance(expires_in, int) and expires_in > 0 else 60
+    return Secret(token), str(txn or ""), max(0, expires_in) if isinstance(expires_in, int) else 60
 
 
 def authorize_request(
@@ -583,14 +583,19 @@ def authorize_request(
     action: str,
     resource: str | None,
     context: Mapping[str, Any] | None,
+    dpop: Callable[[str, str, str | None], str] | None = None,
 ) -> HttpRequest:
-    """Ask the gate to decide a frozen action. The transaction token is the credential."""
+    """Ask the gate to decide a frozen action. The transaction token is the credential.
+
+    The token carries the key binding of the agent's own token, so ``dpop`` signs a proof of that key for it.
+    """
     body: dict[str, Any] = {"agent_id": agent_id, "transaction_token": transaction_token.reveal(), "action": action}
     if resource:
         body["resource"] = resource
     if context:
         body["context"] = dict(context)
-    return _json_request("POST", endpoint or api_origin + _AUTHORIZE_PATH, "the action gate", {}, body)
+    request = _json_request("POST", endpoint or api_origin + _AUTHORIZE_PATH, "the action gate", {}, body)
+    return dataclasses.replace(request, dpop=dpop)
 
 
 Decision = Literal["allow", "deny", "approval_required"]
@@ -730,3 +735,20 @@ def label_claims(raw: str) -> dict[str, Any]:
         return unverified_claims(raw)
     except InvalidToken:
         return {}
+
+
+#: A token whose answer says nothing of its lifetime, and that carries no readable ``exp``, is kept this long.
+UNKNOWN_LIFETIME = 60.0
+
+
+def token_lifetime(response: TokenResponse, now: float) -> float:
+    """Seconds the answered token lives from ``now``.
+
+    Its ``expires_in`` (0 is already expired), else what is left to its ``exp``, else :data:`UNKNOWN_LIFETIME`.
+    """
+    if response.expires_in is not None:
+        return float(response.expires_in)
+    exp = label_claims(response.access_token.reveal()).get("exp")
+    if isinstance(exp, int | float) and not isinstance(exp, bool):
+        return max(0.0, exp - now)
+    return UNKNOWN_LIFETIME

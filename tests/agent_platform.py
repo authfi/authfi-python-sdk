@@ -7,6 +7,8 @@ and a ``jti`` never seen before. A token exchange must carry no client authentic
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import time
 from collections.abc import Callable
@@ -41,6 +43,10 @@ class AgentPlatform(Platform):
     bearer_audiences: list[Any] = field(default_factory=list[Any])  # the audience of each bearer an endpoint saw
     exchange_refusal: str | None = None
     exchange_binds: bool = False
+    binds_agent_tokens: bool = False
+    bound_jkt: str | None = None  # the key the last agent token was bound to
+    exchange_description: str | None = None
+    exchange_expires_in: int | None = 300
     approval_status: str | int = "pending"  # a status, or an HTTP status to answer
     approval_reads: int = 0
     approvals_opened: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
@@ -128,10 +134,14 @@ class AgentPlatform(Platform):
             return self.refuse(error or "invalid_client", 401)
         if grant == "client_credentials":
             self.minted += 1
+            proof = request.headers.get("dpop")
+            jkt = jwk_thumbprint(jwt.get_unverified_header(proof)["jwk"]) if proof and self.binds_agent_tokens else None
+            self.bound_jkt = jkt
+            held: dict[str, Any] = {"cnf": {"jkt": jkt}} if jkt else {}
             return json_response(
                 {
-                    "access_token": self.agent_token(form.get("resource")),
-                    "token_type": "Bearer",
+                    "access_token": self.agent_token(form.get("resource"), **held),
+                    "token_type": "DPoP" if jkt else "Bearer",
                     "expires_in": self.expires_in,
                     "capabilities": self.capabilities,
                     "scope": " ".join(self.capabilities),
@@ -173,6 +183,9 @@ class AgentPlatform(Platform):
         if "client_id" in form or "client_assertion" in form:
             return self.refuse("invalid_client", 401)
         if self.exchange_refusal:
+            if self.exchange_description:
+                body = {"error": self.exchange_refusal, "error_description": self.exchange_description}
+                return json_response(body, status=400)
             return self.refuse(self.exchange_refusal, 403)
         try:
             subject = jwt.decode(form["subject_token"], options={"verify_signature": False})
@@ -200,7 +213,7 @@ class AgentPlatform(Platform):
                 "access_token": self.keys.sign(claims),
                 "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
                 "token_type": "DPoP" if jkt else "Bearer",
-                "expires_in": 300,
+                "expires_in": self.exchange_expires_in,
             }
         )
 
@@ -211,8 +224,22 @@ class AgentPlatform(Platform):
             return self.refuse(error, 401)
         return json_response({"auth_req_id": "req-123", "expires_in": 300, "interval": 5})
 
+    def _proves(self, request: httpx.Request, token: str, jkt: str) -> bool:
+        proof = request.headers.get("dpop")
+        if not proof:
+            return False
+        header = jwt.get_unverified_header(proof)
+        claims = jwt.decode(proof, options={"verify_signature": False})
+        ath = base64.urlsafe_b64encode(hashlib.sha256(token.encode()).digest()).decode().rstrip("=")
+        return (
+            jwk_thumbprint(header["jwk"]) == jkt
+            and claims.get("ath") == ath
+            and claims.get("htm") == "POST"
+            and claims.get("htu") == str(request.url)
+        )
+
     def _bearer_agent(self, request: httpx.Request) -> bool:
-        raw = request.headers.get("authorization", "").removeprefix("Bearer ")
+        raw = request.headers.get("authorization", "").removeprefix("Bearer ").removeprefix("DPoP ")
         try:
             claims = jwt.decode(raw, options={"verify_signature": False})
         except jwt.PyJWTError:
@@ -239,6 +266,9 @@ class AgentPlatform(Platform):
         body = json.loads(request.content)
         if body.get("agent_id") != self.agent_id or not body.get("transaction_token"):
             return self.refuse("unauthorized", 401)
+        # A transaction token carries the access token's key binding: the gate asks for a proof of that key.
+        if self.bound_jkt and not self._proves(request, body["transaction_token"], self.bound_jkt):
+            return self.refuse("token_dpop_proof_required", 401)
         data: dict[str, Any] = {"decision": self.decision}
         if self.decision == "approval_required":
             data["approval_id"] = "apr-1"

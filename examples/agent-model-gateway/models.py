@@ -19,6 +19,7 @@ import httpx2
 import openai
 
 from authfi import AuthFI
+from authfi.instance import InstanceAuth
 
 # Stands in where the provider SDKs require a key. The gateway reads the agent's token from the
 # Authorization header, which the gateway's HTTP client sets on every request.
@@ -28,7 +29,7 @@ NOT_A_KEY = "authfi-sets-the-token-per-request"
 def main() -> None:
     """Ask each model one question."""
     with AuthFI.from_env() as af:
-        gateway = af.agent_from_env().gateway()
+        gateway = InstanceAuth.from_environment(af).gateway()
         claude = anthropic.Anthropic(
             base_url=gateway.model_base_url("anthropic"), api_key=NOT_A_KEY, http_client=gateway.http_client(httpx2)
         )

@@ -2,11 +2,16 @@
 
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
+Before 1.0 a minor version may break, with an entry here.
 
-## [Unreleased]
+## [0.3.0] - RELEASE-DATE
 
 ### Fixed
 
+- A LangChain prompt template is exported as framework plumbing, not as a model call.
+- `authorize_action` proves the key the frozen action is bound to, so an agent with a key-bound token gets its decision.
+- `ClaudeAgentIntegration` takes an agent that signs in from where it runs, as the other integrations do.
+- The examples and guides sign an agent in from where it runs, with `authfi.connect()` or `InstanceAuth`.
 - `agent.exchange(...)` renews the agent's own token and asks once more when it is refused with `invalid_grant`,
   so an agent released after a Stop gets a new token on its next exchange.
 - An instance refused at sign-in waits longer each time, up to 5 minutes, also after a 401 and a 429. A longer
@@ -29,7 +34,6 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `agent.exchange(..., bind=True)` binds a token for your own API behind an AuthFI API gateway to the process's key:
   each call then carries its own DPoP proof. The token goes only to the origins named in `send_to`.
 
-## [0.3.0]
 
 ### Coding tools
 
@@ -39,6 +43,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Gateway addresses
 
 - A request stopped by the network in front of AuthFi says so, with the reference to quote.
+- A delegated token from token exchange is used until it expires: when an exchange within `refresh_skew` of its expiry
+  fails, or answers a token that ends as soon, the held token serves and no second exchange is made for it.
+- When AuthFI says the person's sign-in has ended, `exchange()` and the delegated token raise `ConsentExpired` and
+  the token is not sent again. Any other refused exchange is tried again after 30 s.
+- A token answered with `expires_in` 0 is expired. One answered with no `expires_in` lasts to its `exp`, else 60 s.
 - A gateway sends each token to its own door only (`/gateway/mcp` and the trace door for the tools token,
   `/gateway/llm` for the model token), and refuses any other URL on AuthFI's origins before anything is sent.
 - An answer with no error code is reported with its status, request id, `CF-Ray` and, for an error page, its first
@@ -80,6 +89,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking: the gateway's doors are under `/gateway`.** Tools are `<issuer>/gateway/mcp` and models
+  `<issuer>/gateway/llm`. An address written by hand must follow.
+- A gateway sends each token to its own door only (`/gateway/mcp` and the trace door for the tools token,
+  `/gateway/llm` for the model token), and refuses any other URL on AuthFI's origins before anything is sent.
 - The OpenAI Agents guardrail span no longer carries `authfi.guardrail.triggered`; its outcome is `authfi.step.outcome`.
 
 ## [0.2.0]

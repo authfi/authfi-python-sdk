@@ -6,9 +6,8 @@ calls go through the AuthFI gateways, and a call that needs a person's approval 
 
 ## What it shows
 
-- **No token in Claude Code's environment.** Claude Code gets the agent's token by running
-  `python -m authfi token`, which signs with the agent's key file, and runs it again before the token
-  expires.
+- **No token in Claude Code's environment.** Claude Code's model calls go to a proxy in this process,
+  which signs them with the agent's own credential.
 - **Governed tools.** The gateway's tools reach Claude Code through an MCP server in this process,
   with the current token on every call.
 - **Approval through Claude Code's own permission callback.** The held call waits in `can_use_tool`;
@@ -17,8 +16,8 @@ calls go through the AuthFI gateways, and a call that needs a person's approval 
 ## Run it
 
 ```bash
-pip install "authfi[claude-agent] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
-cp .env.example .env    # fill it in; the agent's key must be a file
+pip install "authfi[claude-agent] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"
+cp .env.example .env    # fill it in
 set -a; . ./.env; set +a
 python support_agent.py "Read the wiki contents of pallets/flask"
 ```

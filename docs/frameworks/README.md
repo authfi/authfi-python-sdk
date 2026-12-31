@@ -10,14 +10,14 @@ af = authfi.connect_async()      # authfi.connect() for blocking code (LangChain
 
 | Framework | Install | Page |
 |---|---|---|
-| LangChain | `pip install "authfi[langchain-anthropic] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"` | [langchain](langchain.md) |
-| LangGraph | `pip install "authfi[langgraph] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"` | [langgraph](langgraph.md) |
-| OpenAI Agents SDK | `pip install "authfi[openai-agents] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"` | [openai-agents](openai-agents.md) |
-| Claude Agent SDK | `pip install "authfi[claude-agent] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"` | [claude-agent](claude-agent.md) |
-| Google ADK | `pip install "authfi[adk] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"` | [adk](adk.md) |
-| Pydantic AI | `pip install "authfi[pydantic-ai] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"` | [pydantic-ai](pydantic-ai.md) |
-| CrewAI | `pip install "authfi[crewai] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"` (in its own environment) | [crewai](crewai.md) |
-| LlamaIndex | `pip install "authfi[llama-index] @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"` | [llama-index](llama-index.md) |
+| LangChain | `pip install "authfi[langchain-anthropic] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"` | [langchain](langchain.md) |
+| LangGraph | `pip install "authfi[langgraph] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"` | [langgraph](langgraph.md) |
+| OpenAI Agents SDK | `pip install "authfi[openai-agents] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"` | [openai-agents](openai-agents.md) |
+| Claude Agent SDK | `pip install "authfi[claude-agent] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"` | [claude-agent](claude-agent.md) |
+| Google ADK | `pip install "authfi[adk] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"` | [adk](adk.md) |
+| Pydantic AI | `pip install "authfi[pydantic-ai] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"` | [pydantic-ai](pydantic-ai.md) |
+| CrewAI | `pip install "authfi[crewai] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"` (in its own environment) | [crewai](crewai.md) |
+| LlamaIndex | `pip install "authfi[llama-index] @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"` | [llama-index](llama-index.md) |
 
 Start with the [quickstart](../quickstart.md). Every page has the same four parts: models go through
 `<issuer>/gateway/llm`, tools through `<issuer>/gateway/mcp`, a call a person must approve pauses and resumes on the person's

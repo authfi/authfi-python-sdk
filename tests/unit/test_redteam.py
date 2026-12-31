@@ -332,7 +332,9 @@ def test_the_command_is_wired_into_the_authfi_cli(capsys: pytest.CaptureFixture[
 # --- what it refuses to do ----------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("origin", ["http://acme.example", "https://acme.authfi.io/mcp", "acme.authfi.io", "ftp://a.b"])
+@pytest.mark.parametrize(
+    "origin", ["http://acme.example", "https://acme.authfi.io/gateway/mcp", "acme.authfi.io", "ftp://a.b"]
+)
 def test_an_origin_that_is_not_a_project_origin_is_refused(origin: str) -> None:
     code, out, err = _cli(["--origin", origin], {})
     assert (code, out) == (2, "")

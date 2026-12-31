@@ -3,7 +3,7 @@
 Run it::
 
     see README.md in this folder for the install command
-    authfi keygen --out agent.key            # register the printed public JWK in the console
+    authfi keygen --out agent.key            # register the printed public JWK as the agent's device key
     cp .env.example .env                     # then fill it in
     python list_tools.py
 """
@@ -13,12 +13,13 @@ from __future__ import annotations
 import httpx
 
 from authfi import AuthFI
+from authfi.instance import InstanceAuth
 
 
 def main() -> None:
     """Print the tools this agent may call."""
     with AuthFI.from_env() as af:  # AUTHFI_ISSUER
-        agent = af.agent_from_env()  # AUTHFI_AGENT_ID, AUTHFI_AGENT_KEY_FILE, AUTHFI_AGENT_KID
+        agent = InstanceAuth.from_environment(af)  # AUTHFI_AGENT_ID and where it runs
         print("capabilities:", sorted(agent.capabilities()))
         # The token is attached to each request, and only to AuthFI's own origin.
         with httpx.Client(auth=agent.httpx_auth(), timeout=30) as client:
