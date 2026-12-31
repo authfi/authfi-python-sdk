@@ -10,6 +10,7 @@ from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, TextBlock
 
 from authfi import AsyncAuthFI
 from authfi.claude_agent import ClaudeAgentIntegration, PendingApproval
+from authfi.instance import AsyncInstanceAuth
 
 
 async def until_decided(pending: PendingApproval) -> None:
@@ -21,7 +22,7 @@ async def until_decided(pending: PendingApproval) -> None:
 async def run(question: str) -> int:
     """Ask Claude Code ``question`` as the agent."""
     async with AsyncAuthFI.from_env() as af:
-        claude = ClaudeAgentIntegration(af.agent_from_env(), wait_for_decision=until_decided)
+        claude = ClaudeAgentIntegration(AsyncInstanceAuth.from_environment(af), wait_for_decision=until_decided)
         options = await claude.options(model=os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5"), max_turns=8)
         async with ClaudeSDKClient(options) as client:
             await client.query(question)

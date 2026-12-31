@@ -20,9 +20,10 @@ from fastapi import Depends, FastAPI, Request
 
 from authfi import AccessToken, AsyncAuthFI, Secret
 from authfi.fastapi import AuthFIBearer
+from authfi.instance import AsyncInstanceAuth
 
 af = AsyncAuthFI.from_env()  # AUTHFI_ISSUER
-agent = af.agent_from_env()  # the assistant: AUTHFI_AGENT_ID, AUTHFI_AGENT_KEY_FILE, AUTHFI_AGENT_KID
+agent = AsyncInstanceAuth.from_environment(af)  # the assistant: AUTHFI_AGENT_ID and where it runs
 auth = AuthFIBearer(af.verifier(audience=[os.environ["APP_CLIENT_ID"]]))
 app = FastAPI(title="Assistant")
 auth.install(app)

@@ -12,12 +12,13 @@ from __future__ import annotations
 import sys
 
 from authfi import AuthFI
+from authfi.instance import InstanceAuth
 
 
 def refund(order: str, amount: int) -> None:
     """Refund ``amount`` on ``order``, if the gate allows it."""
     with AuthFI.from_env() as af:
-        agent = af.agent_from_env()
+        agent = InstanceAuth.from_environment(af)
         # Frozen for 60 seconds: the gate decides exactly this action, resource and context.
         txn = agent.transaction_token("refund", resource=f"order:{order}", context={"amount": amount})
         decision = agent.authorize_action(txn)

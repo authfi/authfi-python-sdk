@@ -19,12 +19,13 @@ import sys
 import httpx
 
 from authfi import AuthFI, ConsentDenied, ConsentExpired, WaitTimeout
+from authfi.instance import InstanceAuth
 
 
 def refund(caller: str, order: str) -> None:
     """Ask the caller to approve, then call the orders API as them."""
     with AuthFI.from_env() as af:
-        agent = af.agent_from_env()
+        agent = InstanceAuth.from_environment(af)
         request = agent.request_user_token(caller, binding_message=f"Refund order {order}")
         print("Asked the caller to approve on their phone.")
         try:

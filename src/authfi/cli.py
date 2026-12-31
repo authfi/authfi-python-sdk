@@ -45,7 +45,7 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import httpx
 
@@ -128,6 +128,12 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _no_agent_key(env: Mapping[str, str]) -> bool:
+    """Whether the environment names an agent and no key it could sign with."""
+    named = any(env.get(name, "").strip() for name in ("AUTHFI_AGENT_KEY_FILE", "AUTHFI_AGENT_PRIVATE_KEY"))
+    return bool(env.get("AUTHFI_AGENT_ID", "").strip()) and not named
+
+
 def _keygen(out: str, alg: str, kid: str | None) -> int:
     algorithm: KeyAlgorithm = "ES256" if alg == "ES256" else "PS256" if alg == "PS256" else "EdDSA"
     key = AgentKey.generate(algorithm, kid=kid)
@@ -202,6 +208,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "keygen":
             return _keygen(args.out, args.alg, args.kid)
+        if _no_agent_key(os.environ):
+            print(
+                f"authfi: {args.command} prints a Bearer token, and an agent that signs in from where it runs holds "
+                "a token bound to a key in its own process. Use the SDK (authfi.connect()), `authfi claude` or "
+                "`authfi run`.",
+                file=sys.stderr,
+            )
+            return 1
         with AuthFI.from_env() as af:
             # A Bearer token: the process that asked for it (Claude Code, an MCP server) cannot hold this key.
             token = af.agent_from_env(dpop=False).token()

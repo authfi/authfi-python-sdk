@@ -11,13 +11,14 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from authfi import AsyncAuthFI, GatewayTokenRefused
+from authfi.instance import AsyncInstanceAuth
 from authfi.langgraph import LangGraphIntegration, ask
 
 
 async def run(question: str) -> int:
     """Run the agent on ``question`` until it answers, waiting for each approval it needs."""
     async with AsyncAuthFI.from_env() as af:
-        langgraph = LangGraphIntegration(af.agent_from_env())
+        langgraph = LangGraphIntegration(AsyncInstanceAuth.from_environment(af))
         tools = await langgraph.tools()
         model = langgraph.chat_model(os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5"), max_tokens=1024)
         graph = langgraph.agent_graph(model, tools, checkpointer=InMemorySaver())

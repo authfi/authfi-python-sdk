@@ -58,6 +58,19 @@ def test_headers_prints_json_with_the_run_id(
     assert "X-Request-Id" not in json.loads(capsys.readouterr().out)
 
 
+@pytest.mark.parametrize("command", ["token", "headers"])
+def test_an_agent_with_no_key_is_told_what_to_use_instead(
+    command: str, environment: AgentPlatform, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("AUTHFI_AGENT_KEY_FILE", "AUTHFI_AGENT_PRIVATE_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    assert cli_module.main([command]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "signs in from where it runs" in captured.err and "authfi claude" in captured.err
+    assert environment.minted == 0
+
+
 def test_a_failure_prints_nothing_on_stdout(
     environment: AgentPlatform, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

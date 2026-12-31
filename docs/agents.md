@@ -1,59 +1,55 @@
 # AI agents
 
-An AuthFI agent is an OAuth client that holds its own private key. It authenticates by signing a
-short assertion; the key never leaves the process, and there is no secret to leak. Its token
-comes from the same token endpoint as everyone else's, and an API verifies it with the same
-verifier.
+An AuthFI agent is an identity of its own. It is registered in the console and bound to where it runs: a Kubernetes
+service account, a cloud role, a Google service account or a device. Each running instance proves where it runs, makes
+a key of its own in memory and receives a short-lived token bound to that key. There is no secret to create or store,
+and an API verifies the token with the same verifier as any other.
 
-## The key
-
-```bash
-authfi keygen --out /run/secrets/agent.key        # EdDSA; or --alg ES256 / PS256
-```
-
-This writes the private key to a new file that only its owner can read, and prints the public
-JWK and its thumbprint. Register the public JWK on the agent in the AuthFI console; its `kid` is
-the key id the agent signs with.
-
-In code:
+## Sign in
 
 ```python
-from authfi import AgentKey
+import authfi
 
-key = AgentKey.generate()                 # Ed25519; kid = its RFC 7638 thumbprint
-key.write("/run/secrets/agent.key")       # exclusive create, owner-only
-print(key.public_jwk())                   # what you register
-
-key = AgentKey.from_file("/run/secrets/agent.key", kid="...")
+agent = authfi.connect()                  # AUTHFI_ISSUER and AUTHFI_AGENT_ID; it finds where it runs
+# asyncio: agent = authfi.connect_async()
 ```
 
-| Key | Algorithm |
-|---|---|
-| Ed25519 | EdDSA (the default) |
-| P-256 | ES256 |
-| RSA 2048 to 4096 bits | PS256 (3072 bits when generated) |
+With a project client of your own:
 
-`from_file` refuses a key file that others can read: a POSIX mode wider than `0600`, or on
-Windows a permission that lets Everyone, Users or Authenticated Users read it. No method returns
-the private key as a value; `write(path)` is the one way out.
+```python
+from authfi import AuthFI
+from authfi.instance import InstanceAuth
+
+af = AuthFI.from_env()                    # AUTHFI_ISSUER
+agent = InstanceAuth.from_environment(af)   # AsyncInstanceAuth.from_environment(af) for AsyncAuthFI
+```
+
+A new agent has no approved configuration. A person opens an observation window for it in the console, the agent runs
+once with `AUTHFI_CONFIG_OBSERVE=1`, the person approves what it was seen doing, and from then on it sets
+`AUTHFI_CONFIG_VERSION` and `AUTHFI_CONFIG_DIGEST`. The [quickstart](quickstart.md) walks through it.
+
+### On a laptop: the device key
+
+```bash
+authfi keygen --out agent.key             # EdDSA; or --alg ES256 / PS256
+```
+
+This writes the private key to a new file that only its owner can read, and prints the public JWK. Register the agent
+with that public half as its device key, and set `AUTHFI_DEVICE_KEY_FILE` to the file. A key file that others can read is
+refused: a POSIX mode wider than `0600`, or on Windows a permission that lets Everyone, Users or Authenticated Users read
+it.
 
 ## The agent
 
 ```python
-from authfi import AuthFI
-
-af = AuthFI.from_env()                    # AUTHFI_ISSUER
-agent = af.agent("agt_...", key)          # or af.agent_from_env()
-
 agent.token()                             # its own token, for the AuthFI gateway (<issuer>/gateway/mcp)
 agent.capabilities()                      # the capability names it was granted
 httpx.Client(auth=agent.httpx_auth())     # the current token on every request to AuthFI
 ```
 
 The token is cached and renewed `refresh_skew` (60 s) before it expires; concurrent callers share
-one request. The agent's own token is for AuthFI: `af.agent(..., resource=)` takes only AuthFI's own
-resources, because the agent sends this token to AuthFI's endpoints (the action gate, approvals,
-token exchange) and must never hold a token minted for another API by default. For a customer's API,
+one request. The agent's own token is for AuthFI, because the agent sends this token to AuthFI's endpoints (the action
+gate, approvals, token exchange) and must never hold a token minted for another API by default. For a customer's API,
 make a token source for it, naming the origins it may go to:
 
 ```python
@@ -76,9 +72,7 @@ the key, and a replayed proof is refused.
   API verifies it, and a verifier built on this SDK takes no proof.
 - A machine client's token (`af.client_credentials(...)`) is **not** bound: the platform cannot bind a
   `client_credentials` token for an app, so it stays Bearer.
-- `af.agent(..., dpop=False)` asks for a Bearer token. It is for a credential you hand to a process
-  that cannot hold the key; `authfi token` and `authfi headers` do it for a tool's
-  `apiKeyHelper` or `otelHeadersHelper`. `agent.headers(method, url)` carries a proof good for one request, so make one per request.
+- `agent.headers(method, url)` carries a proof good for one request, so make one per request.
 - The approval status read and the action gate take the agent's token as Bearer, as those routes do.
 
 ### The Realtime door
@@ -116,11 +110,13 @@ token. With the asyncio gateway, `await gateway.voice_session(...)` and `async w
 
 | Variable | What it is |
 |---|---|
-| `AUTHFI_ISSUER` | Your project's address (read by `AuthFI.from_env`) |
+| `AUTHFI_ISSUER` | Your project's address |
 | `AUTHFI_AGENT_ID` | The agent's id, `agt_...` |
-| `AUTHFI_AGENT_KEY_FILE` | The path of its private key file. The default and the documented way. |
-| `AUTHFI_AGENT_KID` | The key id, when the file is PEM |
-| `AUTHFI_AGENT_PRIVATE_KEY` | The PEM itself, for a runtime with no filesystem only. Every child process inherits an environment variable, so this warns. |
+| `AUTHFI_CONFIG_VERSION`, `AUTHFI_CONFIG_DIGEST` | The approved configuration it runs |
+| `AUTHFI_CONFIG_OBSERVE` | `1` for the first run, while a person has an observation window open |
+| `AUTHFI_DEVICE_KEY_FILE` | On a device: the key whose public half is registered for the agent |
+| `AUTHFI_SERVICE_ACCOUNT_TOKEN_FILE` | On Kubernetes, when the projected token is not at the default path |
+| `AUTHFI_EVIDENCE` | `aws` or `gcp`, to say which cloud identity to use |
 | `AUTHFI_AGENT_RESOURCE` | What its own token is for, when not the AuthFI gateway |
 
 ## Acting for a person with no browser (CIBA)
@@ -336,13 +332,8 @@ delegated tokens are `AsyncDelegatedToken`. Cancel the task to stop a wait.
 | Command | What it prints |
 |---|---|
 | `authfi keygen --out PATH [--alg ...] [--kid ...]` | the public JWK and its thumbprint |
-| `authfi token` | the agent's current token |
-| `authfi headers` | `{"Authorization": "Bearer ..."}` as JSON, with `X-Request-Id` from `AUTHFI_RUN_ID` |
 | `authfi claude [--model M] [--small-model M] [-- ARGS]` | runs Claude Code, its model calls through the AI gateway as this agent |
 | `authfi run [--format openai\|anthropic] -- TOOL [ARGS]` | runs any coding tool (Codex CLI, OpenCode, ...) the same way |
-
-`token` and `headers` read the environment above. A failure prints nothing on standard output and
-exits 1, so a tool that runs them never mistakes an error for a credential.
 
 `authfi claude` runs the interactive Claude Code as the agent the environment names: typically a person's own
 personal-assistant agent bound to their device. Claude Code's model calls go to a loopback proxy in this process, which

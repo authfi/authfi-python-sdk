@@ -45,7 +45,7 @@ af = authfi.connect_async()              # asyncio: LangGraph, OpenAI Agents, Cl
 graph = af.langgraph()
 ```
 
-It reads `AUTHFI_ISSUER`, then `AUTHFI_AGENT_ID` with `AUTHFI_AGENT_KEY_FILE` (an agent, and the default
+It reads `AUTHFI_ISSUER`, then `AUTHFI_AGENT_ID` (an agent, which signs in from where it runs, and the default
 when both are set) or `AUTHFI_CLIENT_ID` with `AUTHFI_CLIENT_SECRET` (a machine client; its token is for
 `<issuer>/gateway/mcp`, or `AUTHFI_CLIENT_RESOURCE`). A missing variable is a `ConfigurationError` that names it.
 A new agent has no approved configuration version yet. While a person has an observation window open for it in
@@ -55,7 +55,7 @@ error says to ask a person to open one or to set `AUTHFI_CONFIG_VERSION` and `AU
 unapproved by omission: an instance that names no version and does not ask to be observed is refused before
 anything is sent.
 
-`connect()` builds the same objects as `AuthFI.from_env().agent_from_env()` and
+`connect()` builds the same objects as `InstanceAuth.from_environment(AuthFI.from_env())` and
 `.client_credentials_from_env()`; they are the way to pass your own options. Close the project when you are
 done: `af.project.close()` (`await af.project.aclose()` for asyncio).
 
@@ -126,9 +126,10 @@ model that takes an HTTP client. `chat_model()` makes a Claude model, which need
 ```python
 from authfi import AuthFI
 from authfi.langchain import LangChainIntegration
+from authfi.instance import InstanceAuth
 
 af = AuthFI.from_env()
-langchain = LangChainIntegration(af.agent_from_env())
+langchain = LangChainIntegration(InstanceAuth.from_environment(af))
 langchain.configure_tracing()                       # LangSmith: no inputs or outputs
 
 model = langchain.chat_model("claude-haiku-5-5", max_tokens=512)
@@ -158,9 +159,10 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from authfi import AsyncAuthFI
 from authfi.langgraph import LangGraphIntegration, ask
+from authfi.instance import AsyncInstanceAuth
 
 af = AsyncAuthFI.from_env()
-langgraph = LangGraphIntegration(af.agent_from_env())
+langgraph = LangGraphIntegration(AsyncInstanceAuth.from_environment(af))
 tools = await langgraph.tools()
 graph = langgraph.agent_graph(langgraph.chat_model("claude-haiku-5-5"), tools, checkpointer=InMemorySaver())
 
@@ -224,9 +226,10 @@ pip install "authfi[openai-agents] @ git+https://github.com/authfi/authfi-python
 from agents import Agent, Runner
 from authfi import AsyncAuthFI
 from authfi.openai_agents import OpenAIAgentsIntegration
+from authfi.instance import AsyncInstanceAuth
 
 af = AsyncAuthFI.from_env()
-openai_agents = OpenAIAgentsIntegration(af.agent_from_env())
+openai_agents = OpenAIAgentsIntegration(AsyncInstanceAuth.from_environment(af))
 openai_agents.configure_tracing()                  # first, before any run
 
 async with openai_agents.mcp_server() as tools:
@@ -289,12 +292,14 @@ pip install "authfi[claude-agent] @ git+https://github.com/authfi/authfi-python-
 from claude_agent_sdk import ClaudeSDKClient
 from authfi import AsyncAuthFI
 from authfi.claude_agent import ClaudeAgentIntegration, PendingApproval
+from authfi.instance import AsyncInstanceAuth
 
 async def until_decided(pending: PendingApproval) -> None:
     ...   # tell someone, and return once the person has decided in AuthFI
 
-af = AsyncAuthFI.from_env()                        # AUTHFI_AGENT_KEY_FILE: the agent's key is a file
-claude = ClaudeAgentIntegration(af.agent_from_env(), wait_for_decision=until_decided)
+af = AsyncAuthFI.from_env()                        # AUTHFI_ISSUER
+agent = AsyncInstanceAuth.from_environment(af)     # AUTHFI_AGENT_ID and where it runs
+claude = ClaudeAgentIntegration(agent, wait_for_decision=until_decided)
 options = await claude.options(model="claude-haiku-5-5")
 async with ClaudeSDKClient(options) as client:
     await client.query("Refund order 4411")
@@ -320,7 +325,7 @@ of yours or keep Claude Code out.
 no key or token. The options refuse an `env` (or `settings["env"]`) that would turn the token elsewhere or
 switch content on: `ANTHROPIC_BASE_URL`, every `AUTHFI_*` and `OTEL_LOG_*` name, the other variables
 the integration sets, and `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`. Claude Code starts with this
-process's environment as well, so the options blank those two (and `AUTHFI_AGENT_PRIVATE_KEY`) in
+process's environment as well, so the options blank those two (and the agent's private key variable) in
 the environment they give it, and log that they were set here.
 
 **What the model is offered, and what Claude Code sends.** `options()` sets two defaults so that one agent sends the same
@@ -344,13 +349,10 @@ gateway allows the agent. Define named sub-agents with `agents=`; pass `tools=[]
 offer goes through `can_use_tool`, which refuses it unless you give one that decides it.
 
 **The steps.** With `export_steps=True`, Claude Code exports a span batch every second (`OTEL_TRACES_EXPORT_INTERVAL`,
-which the options own) and keeps the headers from `python -m authfi headers` for four minutes. Claude Code's
-default is to export every five seconds and to run the helper at the first export, which for a short run is at
-shutdown, when Claude Code gives its exporter under two seconds in all: a helper that takes about a second then
-leaves no time for the export, and the run's steps are never sent. The helper needs the agent's key file
-(`AgentKey.from_file` or `AUTHFI_AGENT_KEY_FILE`); its Bearer token cannot carry the key's proof, so the options
-name the gateway's run for the trace (`authfi.run_id`), which the gateway told the integration when it first listed
-the tools.
+which the options own). An agent that signs in from where it runs sends them through the proxy in your process, which
+signs each export with the agent's credential. An agent with a key file has Claude Code keep the headers from
+`python -m authfi headers` for four minutes. The options name the gateway's run for the trace (`authfi.run_id`), which
+the gateway told the integration when it first listed the tools.
 
 **The agents.** Claude Code's trace names no agent, so the options have it export through the proxy, which says
 `gen_ai.agent.name` on each span as it passes (needs `authfi[otel]`; without it the trace goes to AuthFI unchanged and a
@@ -421,9 +423,10 @@ from google.adk.runners import InMemoryRunner
 from google.genai import types
 from authfi import AsyncAuthFI
 from authfi.adk import ADKIntegration
+from authfi.instance import AsyncInstanceAuth
 
 af = AsyncAuthFI.from_env()
-adk = ADKIntegration(af.agent_from_env())
+adk = ADKIntegration(AsyncInstanceAuth.from_environment(af))
 adk.configure_tracing()                            # before the runner is built
 agent = adk.agent(name="support", instruction="Help with refunds.", model="claude-haiku-5-5")
 runner = InMemoryRunner(agent=agent, app_name="support")
