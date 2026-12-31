@@ -282,7 +282,10 @@ async def test_a_malformed_length_is_a_bad_request_not_a_failure(
     ]  # no traceback for a client's mistake
 
 
-@pytest.mark.parametrize("size", ["-5", "+5", "1_0", "\u00b2", "g", "", "f" * 9, "a" * 70000])
+# The ids are short: pytest puts a test's id in an environment variable, and Windows caps one at 32767 characters.
+@pytest.mark.parametrize(
+    "size", ["-5", "+5", "1_0", "\u00b2", "g", "", "f" * 9, "a" * 70000], ids=lambda size: repr(size[:9])
+)
 async def test_a_malformed_chunk_is_a_bad_request_not_a_failure(
     gw: AgentGateway, project: AsyncAuthFI, key_file: Path, caplog: pytest.LogCaptureFixture, size: str
 ) -> None:
