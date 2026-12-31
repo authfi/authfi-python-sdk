@@ -14,7 +14,7 @@ An AI agent with its own key, its own token, and the AuthFI gateway.
 ## Run it
 
 ```bash
-pip install "authfi @ git+https://github.com/authfi/authfi-python-sdk@006786dfc626e6c5d796c66d58fd87dedaa905ce"
+pip install "authfi @ git+https://github.com/authfi/authfi-python-sdk@v0.3.0"
 authfi keygen --out agent.key
 ```
 
