@@ -42,6 +42,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from typing_extensions import override
 
+from authfi._install import install_hint
+
 try:
     import httpx
     from google.adk.agents import LlmAgent, LoopAgent, ParallelAgent, SequentialAgent
@@ -59,10 +61,7 @@ try:
     from google.genai import types
     from pydantic import PrivateAttr
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError(
-        "authfi.adk needs Google ADK: install the SDK's adk extra, see "
-        "https://github.com/authfi/authfi-python-sdk#install"
-    ) from exc
+    raise ImportError(f"authfi.adk needs Google ADK: {install_hint('adk')}") from exc
 
 from authfi import _steps
 from authfi._adapters import PLACEHOLDER_KEY, agent_id_of, async_gateway_for

@@ -17,14 +17,15 @@ from __future__ import annotations
 from functools import cached_property
 from typing import Any, Self, TypeVar, cast
 
+from authfi._install import install_hint
+
 try:
     import anthropic
     from langchain_anthropic import ChatAnthropic
     from pydantic import PrivateAttr, SecretStr
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
     raise ImportError(
-        "authfi.langchain_anthropic needs langchain-anthropic: install the SDK's langchain-anthropic extra, see "
-        "https://github.com/authfi/authfi-python-sdk#install"
+        f"authfi.langchain_anthropic needs langchain-anthropic: {install_hint('langchain-anthropic')}"
     ) from exc
 
 from authfi._adapters import PLACEHOLDER_KEY, httpx_of

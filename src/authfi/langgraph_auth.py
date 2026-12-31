@@ -26,6 +26,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from authfi._dpop_check import ProofReplayCache, check_proof
+from authfi._install import install_hint
 from authfi.client import AsyncAuthFI
 from authfi.errors import ConfigurationError, InvalidToken
 from authfi.tokens import AsyncTokenSource
@@ -35,8 +36,7 @@ try:
     from langgraph_sdk import Auth
 except ImportError as error:  # pragma: no cover - exercised by installing the core package alone
     raise ConfigurationError(
-        "authfi.langgraph_auth needs langgraph-sdk: install the SDK's langgraph-auth extra, see "
-        f"https://github.com/authfi/authfi-python-sdk#install ({error})"
+        f"authfi.langgraph_auth needs langgraph-sdk: {install_hint('langgraph-auth')} ({error})"
     ) from error
 
 __all__ = ["auth_from_env", "create_auth", "resource_of"]

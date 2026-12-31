@@ -30,7 +30,7 @@ def test_a_claude_model_without_langchain_anthropic_says_which_extra_to_install(
 ) -> None:
     monkeypatch.setitem(sys.modules, "langchain_anthropic", None)
     monkeypatch.delitem(sys.modules, "authfi.langchain_anthropic", raising=False)
-    with pytest.raises(ImportError, match="SDK's langchain-anthropic extra"):
+    with pytest.raises(ImportError, match=r"authfi\[langchain-anthropic\] @ git\+https://github\.com/"):
         integration.chat_model("claude-haiku-5-5")
 
 

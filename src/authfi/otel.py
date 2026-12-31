@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from authfi import _langsmith_steps, _steps
+from authfi._install import install_hint
 from authfi._protocol.urls import origin_of
 from authfi.errors import ConfigurationError
 from authfi.tokens import AsyncTokenSource, TokenSource
@@ -47,8 +48,7 @@ try:
     from requests.auth import AuthBase
 except ImportError as error:  # pragma: no cover - exercised by installing the core package alone
     raise ConfigurationError(
-        "authfi.otel needs the OpenTelemetry SDK and OTLP exporter: install the SDK's otel extra, see "
-        f"https://github.com/authfi/authfi-python-sdk#install ({error})"
+        f"authfi.otel needs the OpenTelemetry SDK and OTLP exporter: {install_hint('otel')} ({error})"
     ) from error
 
 if TYPE_CHECKING:

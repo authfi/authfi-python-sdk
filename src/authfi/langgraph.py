@@ -40,6 +40,8 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, TypedDict, cast
 
+from authfi._install import install_hint
+
 try:
     import httpx
     from langchain_core.language_models import BaseChatModel
@@ -56,10 +58,7 @@ try:
     from langgraph.types import Command, interrupt
     from mcp.types import CallToolResult, TextContent
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError(
-        "authfi.langgraph needs LangGraph: install the SDK's langgraph extra, see "
-        "https://github.com/authfi/authfi-python-sdk#install"
-    ) from exc
+    raise ImportError(f"authfi.langgraph needs LangGraph: {install_hint('langgraph')}") from exc
 
 from authfi import _steps
 from authfi._adapters import async_gateway_for

@@ -26,14 +26,13 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Sequence
 from typing import cast
 
+from authfi._install import install_hint
+
 try:
     from fastapi import FastAPI, HTTPException, Request
     from fastapi.responses import JSONResponse
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError(
-        "authfi.fastapi needs FastAPI: install the SDK's fastapi extra, see "
-        "https://github.com/authfi/authfi-python-sdk#install"
-    ) from exc
+    raise ImportError(f"authfi.fastapi needs FastAPI: {install_hint('fastapi')}") from exc
 
 from authfi._resource import (
     UNAVAILABLE,

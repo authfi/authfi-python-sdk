@@ -48,6 +48,8 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
 
+from authfi._install import install_hint
+
 try:
     import httpx
     from claude_agent_sdk import (
@@ -67,10 +69,7 @@ try:
     from mcp.client.streamable_http import streamable_http_client
     from mcp.types import CallToolResult, Tool
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError(
-        "authfi.claude_agent needs the Claude Agent SDK: install the SDK's claude-agent extra, see "
-        "https://github.com/authfi/authfi-python-sdk#install"
-    ) from exc
+    raise ImportError(f"authfi.claude_agent needs the Claude Agent SDK: {install_hint('claude-agent')}") from exc
 
 from authfi._adapters import async_gateway_for, configure_langsmith
 from authfi._claude_env import ATTRIBUTION_HEADER_SWITCH as ATTRIBUTION_HEADER_SWITCH
@@ -504,7 +503,7 @@ class ClaudeAgentIntegration:
         else:
             self.gateway.project.logger.warning(
                 "export_steps sends Claude Code's trace to AuthFI as it is, naming no agent on its spans: "
-                "install the SDK's otel extra, see https://github.com/authfi/authfi-python-sdk#install "
+                f"{install_hint('otel')} "
                 "to have each span say which agent made it"
             )
         return {**_TRACE_SWITCHES, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": endpoint}

@@ -41,6 +41,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from authfi._holds import Held, HeldCalls, call_key
+from authfi._install import install_hint
 from authfi._protocol.gateway import read_result
 from authfi.errors import ApprovalUnavailable, ConfigurationError
 from authfi.gateway import OTHER_RUN_REFUSAL, AsyncGateway, ToolApprovalRequired, token_refusal
@@ -50,10 +51,7 @@ try:
     from langchain_core.messages import ToolMessage
     from langgraph.types import Command, interrupt
 except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError(
-        "authfi.langchain_hitl needs langchain 1.x: install the SDK's langchain-hitl extra, see "
-        "https://github.com/authfi/authfi-python-sdk#install"
-    ) from exc
+    raise ImportError(f"authfi.langchain_hitl needs langchain 1.x: {install_hint('langchain-hitl')}") from exc
 
 if TYPE_CHECKING:
     from langgraph.prebuilt.tool_node import ToolCallRequest

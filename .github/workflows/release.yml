@@ -42,6 +42,13 @@ jobs:
           python-version: "3.12"
       - run: uv sync
       - run: uv run pytest -m "not live"
+      # The install commands the built package prints name this release's tag.
+      - name: Pin install hints to the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          sed -i "s/^SOURCE_REF = .*/SOURCE_REF = \"$TAG\"/" src/authfi/_install.py
+          grep -qx "SOURCE_REF = \"$TAG\"" src/authfi/_install.py
       - run: uv build --sdist --wheel --out-dir dist
       - run: uvx twine@7.0.0 check --strict dist/*
       # The release tag is the version: v1.2.3 publishes 1.2.3 and nothing else.
