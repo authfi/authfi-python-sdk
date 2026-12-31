@@ -118,7 +118,7 @@ class FrameworkCredential:
         )
 
     def claude_agent(self, **options: Any) -> ClaudeAgentIntegration:
-        """The Claude Agent SDK integration (extra ``claude-agent``); needs an asyncio agent with a key file."""
+        """The Claude Agent SDK integration (extra ``claude-agent``); needs an asyncio agent."""
         return cast(
             "ClaudeAgentIntegration",
             _adapter("authfi.claude_agent", "claude-agent").ClaudeAgentIntegration(self, **options),

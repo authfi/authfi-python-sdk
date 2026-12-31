@@ -85,6 +85,7 @@ from authfi.agents.agent import AsyncAgentAuth, AsyncDelegatedToken, DelegatedTo
 from authfi.agents.task import AsyncTask, Task
 from authfi.errors import ApprovalUnavailable, ConfigurationError, GatewayTokenRefused, NotSupportedError
 from authfi.gateway import HOLD_MESSAGE, PendingApproval, ToolApprovalRequired, ToolRefused, token_refusal
+from authfi.instance import AsyncInstanceAuth
 from authfi.tokens import AsyncTokenSource
 
 if TYPE_CHECKING:
@@ -184,9 +185,9 @@ class ClaudeAgentIntegration:
     """The AuthFI gateways for the Claude Agent SDK.
 
     Args:
-        source: the agent, ``AsyncAuthFI.agent(...)`` with its key loaded from a file
-            (``AgentKey.from_file`` or ``AUTHFI_AGENT_KEY_FILE``): Claude Code runs
-            ``python -m authfi token``, which signs with that file.
+        source: the agent itself, asyncio: one that signs in from where it runs
+            (:func:`authfi.connect_async` or :class:`~authfi.instance.AsyncInstanceAuth`), or one with a key file
+            (``AgentKey.from_file``).
         wait_for_decision: awaited with a :class:`PendingApproval` when the gateway holds a call;
             return once the person has decided in AuthFI. Without it, a held call is refused for now
             with "This action is waiting for a person's approval in AuthFI.", and the same call made later is
@@ -229,12 +230,15 @@ class ClaudeAgentIntegration:
                 "that makes its calls in this process.",
             )
         if not isinstance(given, AsyncAgentAuth):
-            raise ConfigurationError("ClaudeAgentIntegration takes the agent from AsyncAuthFI.agent(...)")
-        if getattr(source.key, "path", None) is None:
             raise ConfigurationError(
-                "Claude Code gets the agent's token by running `python -m authfi token`, which signs with the "
-                "agent's key file. Load the key with AgentKey.from_file (or AUTHFI_AGENT_KEY_FILE); the SDK does "
-                "not copy a private key into another process."
+                "ClaudeAgentIntegration takes the agent itself: authfi.connect_async(), or AsyncAuthFI.agent(...)"
+            )
+        self._instance = isinstance(source, AsyncInstanceAuth)
+        if not self._instance and getattr(source.key, "path", None) is None:
+            raise ConfigurationError(
+                "ClaudeAgentIntegration takes an agent that signs in from where it runs (authfi.connect_async()), "
+                "or one with a key file (AgentKey.from_file); the SDK does not copy a private key into "
+                "another process."
             )
         self.source = source
         self.gateway = async_gateway_for(cast(AsyncTokenSource, source), project)
@@ -499,9 +503,12 @@ class ClaudeAgentIntegration:
         directly, and the spans name no agent.
         """
         endpoint = origin_of(self.gateway.project.issuer) + "/gateway/otlp/v1/traces"
-        if agent_names_available():
-            endpoint = self._proxy.relay_traces(TraceRelay(endpoint, self._names.rewrite))
-        else:
+        named = agent_names_available()
+        if named or self._instance:
+            # An instance's token is bound to a key only this process holds, so this process signs the export.
+            rewrite = self._names.rewrite if named else None
+            endpoint = self._proxy.relay_traces(TraceRelay(endpoint, rewrite, signed=self._instance))
+        if not named:
             self.gateway.project.logger.warning(
                 "export_steps sends Claude Code's trace to AuthFI as it is, naming no agent on its spans: "
                 "install the SDK's otel extra, see https://github.com/authfi/authfi-python-sdk#install "
@@ -513,7 +520,11 @@ class ClaudeAgentIntegration:
         """What ``python -m authfi token`` needs to sign as this agent: names and a path, never the key.
 
         The API origin is the one discovery has taught the project: :meth:`options` reads discovery first.
+
+        Empty for an agent that signs in from where it runs: no helper process signs for it.
         """
+        if self._instance:
+            return {}
         project = self.gateway.project
         key_path = cast(object, getattr(self.source.key, "path", None))
         env = {
@@ -609,7 +620,7 @@ class ClaudeAgentIntegration:
         settings["apiKeyHelper"] = PLACEHOLDER_KEY_COMMAND
         if export_steps and "otelHeadersHelper" in settings:
             raise ConfigurationError("otelHeadersHelper in settings is set by the integration with export_steps")
-        if export_steps:
+        if export_steps and not self._instance:
             settings["otelHeadersHelper"] = f"{_shell_word(sys.executable)} -m authfi headers"
         hooks = dict(claude_options.pop("hooks", None) or {})
         hooks["PreToolUse"] = [*hooks.get("PreToolUse", []), HookMatcher(matcher=None, hooks=[self._ask])]

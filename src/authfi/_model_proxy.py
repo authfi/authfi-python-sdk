@@ -75,6 +75,7 @@ TRACE_ROUTE = ("POST", "/gateway/otlp/v1/traces")
 _MAX_TRACE_BODY = 4 * 1024 * 1024
 #: The headers of a trace export that are sent on. The body is sent decoded, so its Content-Encoding is not one.
 _TRACE_HEADERS = frozenset({"content-type", "authorization", "dpop", "user-agent", "traceparent"})
+_CREDENTIAL_HEADERS = frozenset({"authorization", "dpop"})
 #: How often one kind of refusal is logged at warning level, in seconds; the rest are debug.
 _LOG_EVERY = 60.0
 _QUERY = re.compile(r"[A-Za-z0-9_=&.-]{0,128}")
@@ -143,11 +144,13 @@ class TraceRelay:
     """Where Claude Code's trace export goes, and how its body is rewritten on the way.
 
     ``rewrite`` takes the body and its ``Content-Encoding`` and returns the new body (not compressed), or raises
-    :class:`TraceRefused`. It is blocking: it is run on a worker thread.
+    :class:`TraceRefused`. It is blocking: it is run on a worker thread. ``None`` sends the body as it is.
+    ``signed`` sends the export with the gateway's own credential and drops what the caller sent as one.
     """
 
     url: str
-    rewrite: Callable[[bytes, str], bytes]
+    rewrite: Callable[[bytes, str], bytes] | None
+    signed: bool = False
 
 
 class TraceRefused(Exception):
@@ -407,7 +410,7 @@ class ModelProxy:
         encoding = next((v for n, v in headers if n.lower() == "content-encoding"), "")
         try:
             async with self._rewriting:
-                rewritten = await asyncio.to_thread(relay.rewrite, body, encoding)
+                rewritten = body if relay.rewrite is None else await asyncio.to_thread(relay.rewrite, body, encoding)
         except TraceRefused as refused:
             self._said(refused.kind, refused.message)
             await _answer(writer, refused.status, refused.message, self._api)
@@ -416,15 +419,23 @@ class ModelProxy:
             self._said("internal", type(error).__name__)
             await _answer(writer, 500, "the export could not be processed", self._api)
             return
-        sent = [(name, value) for name, value in headers if name.lower() in _TRACE_HEADERS]
-        if self._trace_client is None:
-            self._trace_client = httpx.AsyncClient(
-                follow_redirects=False, timeout=httpx.Timeout(15.0), limits=httpx.Limits(max_connections=8)
-            )
-        request = self._trace_client.build_request("POST", relay.url, headers=sent, content=rewritten)
+        kept = _TRACE_HEADERS - _CREDENTIAL_HEADERS if relay.signed else _TRACE_HEADERS
+        if relay.rewrite is None:
+            kept |= {"content-encoding"}
+        sent = [(name, value) for name, value in headers if name.lower() in kept]
+        client: httpx.AsyncClient
+        if relay.signed:
+            client = self._gateway.http_client(httpx)
+        else:
+            if self._trace_client is None:
+                self._trace_client = httpx.AsyncClient(
+                    follow_redirects=False, timeout=httpx.Timeout(15.0), limits=httpx.Limits(max_connections=8)
+                )
+            client = self._trace_client
+        request = client.build_request("POST", relay.url, headers=sent, content=rewritten)
         request.headers["Accept-Encoding"] = "identity"
         try:
-            response = await self._trace_client.send(request, stream=True)
+            response = await client.send(request, stream=True)
         except httpx.HTTPError as error:
             self._gateway.project.logger.warning(
                 "a Claude Code trace export could not reach AuthFI: %s", type(error).__name__
