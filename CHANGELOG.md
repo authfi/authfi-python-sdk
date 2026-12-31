@@ -8,6 +8,7 @@ Before 1.0 a minor version may break, with an entry here.
 
 ### Fixed
 
+- A LangChain prompt template is exported as framework plumbing, not as a model call.
 - `authorize_action` proves the key the frozen action is bound to, so an agent with a key-bound token gets its decision.
 - `ClaudeAgentIntegration` takes an agent that signs in from where it runs, as the other integrations do.
 - The examples and guides sign an agent in from where it runs, with `authfi.connect()` or `InstanceAuth`.

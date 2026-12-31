@@ -268,6 +268,39 @@ def test_export_steps_sends_the_runs_to_authfi_and_not_to_langsmith(
     assert (b"99417" in posted) is capture_content
 
 
+def test_a_prompt_template_is_not_reported_as_a_model_call(
+    fake: FakeGateway, key: AgentKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
+    from langchain_core.prompts import ChatPromptTemplate
+    from opentelemetry.sdk.trace import TracerProvider
+
+    with CaptureServer() as langsmith_backend, AuthFI(fake.issuer) as af:
+        monkeypatch.setenv("LANGSMITH_ENDPOINT", langsmith_backend.url)
+        monkeypatch.setenv("LANGSMITH_API_KEY", "lsv2-capture")
+        integration = LangChainIntegration(af.agent(AGENT, key))
+        provider = TracerProvider()
+        try:
+            integration.export_steps(tracer_provider=provider)
+            fake.model_script.append([{"type": "text", "text": "Sent."}])
+            chain = ChatPromptTemplate.from_template("Refund {order}") | integration.chat_model(
+                "claude-haiku-5-5", max_tokens=64
+            )
+            chain.invoke({"order": "4411"})
+            langsmith.run_trees.get_cached_client().flush()
+            provider.force_flush()
+            provider.shutdown()
+        finally:
+            langsmith.configure(client=None, enabled=None)
+
+    steps = {s["name"]: s["attributes"] for s in fake.exported_spans()}
+    prompt = steps["ChatPromptTemplate"]
+    assert "authfi.step.kind" not in prompt
+    assert prompt["gen_ai.operation.name"] == "prompt"
+    assert [a["authfi.step.name"] for a in steps.values() if a.get("authfi.step.kind") == "llm"] == ["claude-haiku-5-5"]
+
+
 def test_the_run_is_in_the_models_metadata(integration: LangChainIntegration) -> None:
     model = integration.chat_model("claude-haiku-5-5")
     assert (model.metadata or {})["authfi_run_id"] == integration.run_id

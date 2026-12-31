@@ -258,6 +258,8 @@ def baseline_kind(attrs: Mapping[str, Any], span_name: str = "") -> str | None:
     Read from its GenAI attributes or, where a framework sets them after the span starts, from the verb that begins
     its name, as in ``invoke_agent triage``.
     """
+    if attrs.get("langsmith.span.kind") == "prompt":
+        return None  # a template fills text in; LangSmith's bridge names its operation "chat"
     operation = attrs.get("gen_ai.operation.name") or span_name.partition(" ")[0]
     if isinstance(operation, str) and operation in _OPERATION_KINDS:
         return _OPERATION_KINDS[operation]
