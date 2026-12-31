@@ -118,7 +118,7 @@ def legacy_project(args: tuple[Any, ...], kwargs: dict[str, Any]) -> tuple[str, 
     secret = given.get("client_secret")
     legacy = LegacyProject(
         tenant=str(tenant) if tenant else None,
-        api_url=str(given.get("api_url") or "https://api.authfi.io"),
+        api_url=str(given.get("api_url") or issuer),
         application_id=given.get("application_id"),
         client_secret=Secret(secret) if isinstance(secret, str | bytes) and secret else None,
         auto_sync=bool(given.get("auto_sync", True)),

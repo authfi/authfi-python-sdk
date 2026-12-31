@@ -176,12 +176,12 @@ def test_from_the_environment_with_a_key_file(af: AuthFI, key: AgentKey, tmp_pat
             "AUTHFI_AGENT_ID": AGENT,
             "AUTHFI_AGENT_KEY_FILE": str(path),
             "AUTHFI_AGENT_KID": "k1",
-            "AUTHFI_AGENT_RESOURCE": "https://acme.authfi.io/mcp",
+            "AUTHFI_AGENT_RESOURCE": "https://acme.authfi.io/gateway/mcp",
         }
     )
     assert agent.agent_id == AGENT
     assert agent.key.public_jwk() == key.public_jwk()
-    assert agent.resource == "https://acme.authfi.io/mcp"
+    assert agent.resource == "https://acme.authfi.io/gateway/mcp"
 
 
 def test_a_key_in_the_environment_warns_and_the_file_wins(af: AuthFI, key: AgentKey, tmp_path: Path) -> None:

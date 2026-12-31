@@ -185,8 +185,8 @@ def test_what_the_project_does_not_offer(agent: AgentAuth, platform: AgentPlatfo
 
 
 def test_resource_views_and_delegated_details(agent: AgentAuth, platform: AgentPlatform) -> None:
-    view = agent.for_resource("https://acme.authfi.io/mcp")
-    assert repr(view) == "AgentAuth.for_resource('https://acme.authfi.io/mcp')"
+    view = agent.for_resource("https://acme.authfi.io/gateway/mcp")
+    assert repr(view) == "AgentAuth.for_resource('https://acme.authfi.io/gateway/mcp')"
     with pytest.raises(ConfigurationError):
         agent.for_resource(" ")
     delegated = agent.token_as_user("p", binding_message="m")
@@ -231,14 +231,14 @@ def test_0_1_environment_names_are_read_with_a_warning(
     monkeypatch.setenv("AUTHFI_AGENT_KEY_FILE", str(path))
     monkeypatch.setenv("AUTHFI_AGENT_KID", "k1")
     monkeypatch.setenv("AUTHFI_PLATFORM_URL", "https://acme.authfi.io")
-    monkeypatch.setenv("AUTHFI_AGENT_AUDIENCE", "https://acme.authfi.io/mcp")
+    monkeypatch.setenv("AUTHFI_AGENT_AUDIENCE", "https://acme.authfi.io/gateway/mcp")
     with pytest.warns(AuthFIDeprecationWarning) as caught:
         agent = AgentAuth.from_env()  # pyright: ignore[reportDeprecated]
     messages = " ".join(str(w.message) for w in caught)
     assert "AUTHFI_PLATFORM_URL is AUTHFI_ISSUER" in messages
     assert "AUTHFI_AGENT_AUDIENCE is AUTHFI_AGENT_RESOURCE" in messages
     assert agent.project.issuer == "https://acme.authfi.io"
-    assert agent.resource == "https://acme.authfi.io/mcp"
+    assert agent.resource == "https://acme.authfi.io/gateway/mcp"
     monkeypatch.delenv("AUTHFI_PLATFORM_URL")
     with pytest.raises(ConfigurationError, match="AUTHFI_ISSUER"), pytest.warns(AuthFIDeprecationWarning):
         AgentAuth.from_env()  # pyright: ignore[reportDeprecated]
@@ -252,9 +252,9 @@ def test_backchannel_endpoint_of_0_1(agent: AgentAuth) -> None:
 async def test_async_edges(platform: AgentPlatform, key: AgentKey, clock: FakeClock) -> None:
     async with AsyncAuthFI(platform.issuer, http_client=platform.async_client(), clock=clock) as aaf:
         agent = aaf.agent(AGENT, key)
-        view = agent.for_resource("https://acme.authfi.io/mcp")
+        view = agent.for_resource("https://acme.authfi.io/gateway/mcp")
         assert view.send_to == (platform.issuer,)
-        assert repr(view) == "AsyncAgentAuth.for_resource('https://acme.authfi.io/mcp')"
+        assert repr(view) == "AsyncAgentAuth.for_resource('https://acme.authfi.io/gateway/mcp')"
         with pytest.raises(ConfigurationError):
             agent.for_resource("")
 

@@ -307,7 +307,7 @@ class AuthFI(LegacyAuthFIMixin, _Project):
         self,
         tenant: str | None = None,
         api_key: str | None = None,
-        api_url: str = "https://api.authfi.io",
+        api_url: str = "",
         application_id: str | None = None,
         client_secret: str | None = None,
         auto_sync: bool = True,

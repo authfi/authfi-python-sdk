@@ -312,4 +312,4 @@ def test_a_task_that_cannot_be_named_is_refused_before_anything_is_sent(template
         raise AssertionError("no token is presented for a request that is never built")
 
     with pytest.raises(authfi.ConfigurationError, match=words):
-        group_task_request("https://acme.authfi.app/ciba", "agent-1", present, template, params)
+        group_task_request("https://acme.authfi.io/apis/regional/v1/ai/auth/backchannel-authorize", "agent-1", present, template, params)
