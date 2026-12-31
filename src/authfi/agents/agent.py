@@ -421,6 +421,12 @@ class _AgentBase:
             minted.access_token.reveal(), minted.key, method, url, clock=self._clock.time
         )
 
+    def _frozen_proof(self, minted: _Minted, txn: TransactionToken) -> _dpop.ProofSigner | None:
+        """The proof a frozen action is asked about with: of the key the agent's own token is bound to, if it is."""
+        if minted.key is None:
+            return None
+        return _dpop.signer(minted.key, self._clock.time, txn.token.reveal())
+
     #: The ``actor_token_type`` of a task's start: an assertion the agent's own key signs, unless it holds none.
     _task_actor_type: str = TASK_ACTOR_ASSERTION
 
@@ -1376,6 +1382,7 @@ class AgentAuth(LegacyAgentMixin, FrameworkCredential, _AgentBase, TokenSource):
             action=txn.action,
             resource=txn.resource,
             context=txn.context,
+            dpop=self._frozen_proof(self._current(None), txn),
         )
         decision, approval_id, reason = parse_action_decision(self._send(request))
         self._log.info("the gate decided %s for agent %s: %s", txn.action, self.agent_id, decision)
@@ -1871,6 +1878,7 @@ class AsyncAgentAuth(FrameworkCredential, _AgentBase, AsyncTokenSource):
             action=txn.action,
             resource=txn.resource,
             context=txn.context,
+            dpop=self._frozen_proof(await self._current(None), txn),
         )
         decision, approval_id, reason = parse_action_decision(await self._send(request))
         self._log.info("the gate decided %s for agent %s: %s", txn.action, self.agent_id, decision)

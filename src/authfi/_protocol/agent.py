@@ -583,14 +583,19 @@ def authorize_request(
     action: str,
     resource: str | None,
     context: Mapping[str, Any] | None,
+    dpop: Callable[[str, str, str | None], str] | None = None,
 ) -> HttpRequest:
-    """Ask the gate to decide a frozen action. The transaction token is the credential."""
+    """Ask the gate to decide a frozen action. The transaction token is the credential.
+
+    The token carries the key binding of the agent's own token, so ``dpop`` signs a proof of that key for it.
+    """
     body: dict[str, Any] = {"agent_id": agent_id, "transaction_token": transaction_token.reveal(), "action": action}
     if resource:
         body["resource"] = resource
     if context:
         body["context"] = dict(context)
-    return _json_request("POST", endpoint or api_origin + _AUTHORIZE_PATH, "the action gate", {}, body)
+    request = _json_request("POST", endpoint or api_origin + _AUTHORIZE_PATH, "the action gate", {}, body)
+    return dataclasses.replace(request, dpop=dpop)
 
 
 Decision = Literal["allow", "deny", "approval_required"]

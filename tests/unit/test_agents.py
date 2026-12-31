@@ -455,6 +455,24 @@ def test_freeze_an_action_then_ask_the_gate(agent: AgentAuth, platform: AgentPla
     assert gate["agent_id"] == AGENT
 
 
+def test_the_gate_is_asked_with_a_proof_of_the_key_the_frozen_action_is_bound_to(
+    agent: AgentAuth, platform: AgentPlatform
+) -> None:
+    platform.binds_agent_tokens = True
+    txn = agent.transaction_token("refund")
+    assert agent.authorize_action(txn).decision == "allow"
+    gate = platform.calls("POST", "/apis/regional/v1/ai/auth/authorize")[0]
+    assert "authorization" not in gate.headers
+
+
+async def test_the_asyncio_gate_is_asked_with_the_same_proof(platform: AgentPlatform, key: AgentKey) -> None:
+    platform.binds_agent_tokens = True
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client()) as project:
+        agent = project.agent(AGENT, key)
+        txn = await agent.transaction_token("refund")
+        assert (await agent.authorize_action(txn)).decision == "allow"
+
+
 def test_an_approval_is_opened_with_the_agents_own_credential(agent: AgentAuth, platform: AgentPlatform) -> None:
     approval = agent.request_approval("refund order 4411", context={"amount": 120}, expires_in=120)
     assert approval.approval_id == "apr-1"

@@ -8,6 +8,10 @@ Before 1.0 a minor version may break, with an entry here.
 
 ### Fixed
 
+- `authorize_action` proves the key the frozen action is bound to, so an agent with a key-bound token gets its decision.
+
+### Fixed
+
 - `agent.exchange(...)` renews the agent's own token and asks once more when it is refused with `invalid_grant`,
   so an agent released after a Stop gets a new token on its next exchange.
 - An instance refused at sign-in waits longer each time, up to 5 minutes, also after a 401 and a 429. A longer
