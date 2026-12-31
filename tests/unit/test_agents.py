@@ -702,3 +702,24 @@ def test_delegated_token_is_a_token_source() -> None:
 
 def test_an_opaque_token_answered_with_no_lifetime_is_kept_briefly() -> None:
     assert token_lifetime(TokenResponse(access_token=Secret("opaque"), token_type="Bearer", expires_in=None), 0.0) == 60
+
+
+def test_a_forced_exchange_that_answers_a_dead_token_leaves_the_held_one(
+    agent: AgentAuth, platform: AgentPlatform
+) -> None:
+    delegated = exchanged(agent, platform, 300)
+    first = delegated.token()
+    platform.exchange_expires_in = 0
+    with pytest.raises(ConsentExpired):
+        delegated.token(force=True)
+    assert delegated.token() == first
+
+
+async def test_the_async_forced_exchange_leaves_the_held_token_too(platform: AgentPlatform, key: AgentKey) -> None:
+    async with AsyncAuthFI(platform.issuer, http_client=platform.async_client()) as aaf:
+        delegated = await aaf.agent(AGENT, key).exchange(person_token(platform, lifetime=3600))
+        first = await delegated.token()
+        platform.exchange_expires_in = 0
+        with pytest.raises(ConsentExpired):
+            await delegated.token(force=True)
+        assert await delegated.token() == first

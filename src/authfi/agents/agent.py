@@ -719,9 +719,10 @@ class DelegatedToken(TokenSource):
             except AuthFIError as error:
                 now = self._time()
                 self._renewal.failed(error, now)
-                if not force and now < expires_at:
-                    self._current = held
-                    return token.reveal()
+                if now < expires_at:
+                    self._current = held  # a dead answer never replaces a live token
+                    if not force:
+                        return token.reveal()
                 raise
             return self._current[0].reveal()
 
@@ -855,9 +856,10 @@ class AsyncDelegatedToken(AsyncTokenSource):
             except AuthFIError as error:
                 now = self._time()
                 self._renewal.failed(error, now)
-                if not force and now < expires_at:
-                    self._current = held
-                    return token.reveal()
+                if now < expires_at:
+                    self._current = held  # a dead answer never replaces a live token
+                    if not force:
+                        return token.reveal()
                 raise
             return self._current[0].reveal()
 

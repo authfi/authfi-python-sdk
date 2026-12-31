@@ -18,7 +18,9 @@ gateway sees only this process's.
 When the application exports Claude Code's steps (``export_steps``), a second route relays Claude Code's trace export to
 AuthFI (:meth:`ModelProxy.relay_traces`): the same listener and secret, one fixed target, with a short list of the
 caller's headers (its ``Authorization``, which is the helper's token Claude Code sends AuthFI, ``DPoP``, ``User-Agent``,
-``traceparent`` and ``Content-Type``), and a rewrite of the body that names each span's agent.
+``traceparent`` and ``Content-Type``), and a rewrite of the body that names each span's agent. A signed
+relay (an agent that signs in from where it runs) drops the caller's ``Authorization`` and ``DPoP`` and sends the
+export with this process's own credential.
 The export is untrusted input: its body has a cap of its own, the rewrite runs on a worker thread, one at a time, and
 an export that is over a cap, cannot be read or cannot be named is refused, never sent on unnamed.
 
