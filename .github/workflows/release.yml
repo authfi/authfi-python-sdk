@@ -22,7 +22,7 @@ env:
 jobs:
   # Built and tested without the publishing permission, so nothing the build runs can obtain a PyPI credential.
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SDK_RUNNER || 'authfi-ci-python' }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -70,7 +70,7 @@ jobs:
 
   publish:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SDK_RUNNER || 'authfi-ci-python' }}
     environment:
       name: pypi
       url: https://pypi.org/project/authfi/
