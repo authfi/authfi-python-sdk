@@ -212,7 +212,7 @@ def parse_token_response(
     return TokenResponse(
         access_token=Secret(access),
         token_type=token_type if isinstance(token_type, str) else "Bearer",
-        expires_in=expires_in if isinstance(expires_in, int) and expires_in >= 0 else None,
+        expires_in=max(0, expires_in) if isinstance(expires_in, int) else None,
         refresh_token=_opt_secret(body, "refresh_token"),
         id_token=_opt_secret(body, "id_token"),
         scope=frozenset(scope.split()) if isinstance(scope, str) else None,

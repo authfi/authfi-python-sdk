@@ -45,6 +45,8 @@ class AgentPlatform(Platform):
     exchange_binds: bool = False
     binds_agent_tokens: bool = False
     bound_jkt: str | None = None  # the key the last agent token was bound to
+    exchange_description: str | None = None
+    exchange_expires_in: int | None = 300
     approval_status: str | int = "pending"  # a status, or an HTTP status to answer
     approval_reads: int = 0
     approvals_opened: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
@@ -181,6 +183,9 @@ class AgentPlatform(Platform):
         if "client_id" in form or "client_assertion" in form:
             return self.refuse("invalid_client", 401)
         if self.exchange_refusal:
+            if self.exchange_description:
+                body = {"error": self.exchange_refusal, "error_description": self.exchange_description}
+                return json_response(body, status=400)
             return self.refuse(self.exchange_refusal, 403)
         try:
             subject = jwt.decode(form["subject_token"], options={"verify_signature": False})
@@ -208,7 +213,7 @@ class AgentPlatform(Platform):
                 "access_token": self.keys.sign(claims),
                 "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
                 "token_type": "DPoP" if jkt else "Bearer",
-                "expires_in": 300,
+                "expires_in": self.exchange_expires_in,
             }
         )
 
