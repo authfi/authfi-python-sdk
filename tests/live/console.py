@@ -6,7 +6,10 @@ Set, for a project you test against (never production, never a real person's acc
 - ``AUTHFI_LIVE_CONSOLE_TOKEN_FILE``: a file holding a console token of a probe administrator. It is
   read on every call, so a harness can renew it while the suite runs;
 - ``AUTHFI_LIVE_PERSON_DIR`` (sign-in only): a directory shared with a harness that plays the
-  sign-in page for the probe person.
+  sign-in page for the probe person;
+- ``AUTHFI_LIVE_AGENT_ID`` (agent tests only): an agent a person registered bound to a device key, with
+  ``AUTHFI_DEVICE_KEY_FILE`` naming that key, and ``AUTHFI_CONFIG_VERSION`` and ``AUTHFI_CONFIG_DIGEST`` of the
+  configuration the person approved for it. No test registers an agent: an approval is a person's act.
 
 Every object the suite registers is removed by the fixture that made it, whatever the outcome. No
 token, key or secret is printed.
@@ -27,9 +30,17 @@ import pytest
 ISSUER = os.environ.get("AUTHFI_LIVE_ISSUER", "")
 TOKEN_FILE = os.environ.get("AUTHFI_LIVE_CONSOLE_TOKEN_FILE", "")
 PERSON_DIR = os.environ.get("AUTHFI_LIVE_PERSON_DIR", "")
+AGENT_ID = os.environ.get("AUTHFI_LIVE_AGENT_ID", "")
 RUN = secrets.token_hex(3)
 
 needs_console = pytest.mark.skipif(not (ISSUER and TOKEN_FILE), reason="AUTHFI_LIVE_CONSOLE_TOKEN_FILE is not set")
+
+needs_agent = pytest.mark.skipif(not AGENT_ID, reason="AUTHFI_LIVE_AGENT_ID is not set")
+
+
+def agent_env() -> dict[str, str]:
+    """The environment the prepared agent signs in from."""
+    return {**os.environ, "AUTHFI_AGENT_ID": AGENT_ID}
 
 
 def console_token() -> str:
